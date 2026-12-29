@@ -99,7 +99,7 @@ async function api(req, env, url, sid, who, country) {
 
   if (!p[1]) { // create
     if (!post) return fail('notfound', 'Not found.', 404);
-    const q = clean(body.q, 110), ctx = clean(body.ctx, 180);
+    const q = clean(body.q, 110), ctx = clean(body.ctx, 600);
     const a = clean(body.a, 12).toUpperCase() || "DON'T", b = clean(body.b, 12).toUpperCase() || 'DO IT';
     const hours = [1, 24, 72].includes(+body.hours) ? +body.hours : 24;
     if (q.length < 8) return fail('text', 'Write the dilemma first. One line is enough.');

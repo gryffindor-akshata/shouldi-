@@ -67,7 +67,7 @@ button{cursor:pointer}
 .meta .tag+.clock{margin-left:auto}
 .clock{background:var(--ink);color:var(--card);border-radius:8px;padding:3px 8px;font-variant-numeric:tabular-nums;text-transform:none;letter-spacing:0}
 .q{font:400 clamp(26px,7.4vw,34px)/1.08 var(--display);margin:0;text-wrap:balance}
-.ctx{margin:0;font-size:16px;color:var(--mute);max-width:65ch}
+.ctx{margin:0;font-size:16px;color:var(--mute);max-width:65ch;user-select:text;-webkit-user-select:text}
 .q{margin-top:auto}.hint{margin-top:auto;text-align:center;font-size:13px;font-weight:800;color:var(--mute)}
 .stamp{position:absolute;top:38%;left:50%;font:400 44px/1 var(--display);padding:8px 16px;border:5px solid currentColor;border-radius:14px;background:var(--card);transform:translate(-50%,-50%) rotate(-12deg) scale(1);opacity:0;pointer-events:none;white-space:nowrap}
 .stamp.do{color:var(--do)} .stamp.dont{color:var(--dont)}
@@ -151,8 +151,8 @@ button{cursor:pointer}
     <h2 id="pt">What can't you decide?</h2>
     <div><label for="p-q">The dilemma, in one line</label>
       <textarea id="p-q" rows="2" maxlength="110" placeholder="Should I text my ex happy new year?"></textarea></div>
-    <div><label for="p-ctx">Context, if it needs any</label>
-      <textarea id="p-ctx" rows="2" maxlength="180" placeholder="We ended it in March. I still have their hoodie."></textarea></div>
+    <div><label for="p-ctx">The backstory (up to 600 characters)</label>
+      <textarea id="p-ctx" rows="5" maxlength="600" placeholder="We ended it in March. I still have their hoodie."></textarea></div>
     <div class="two">
       <div><label for="p-a">Left side</label><input type="text" id="p-a" maxlength="12" placeholder="DON'T"></div>
       <div><label for="p-b">Right side</label><input type="text" id="p-b" maxlength="12" placeholder="DO IT"></div>
