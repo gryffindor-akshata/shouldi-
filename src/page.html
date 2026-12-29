@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Should I?</title>
+<!--OG-->
+<meta name="theme-color" content="#FF9CCB">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bagel+Fat+One&family=Figtree:wght@500;600;800&display=swap" rel="stylesheet">
+<style>
+/* Layout: one phone-width column. HUD on top, one sticker card in the middle, two fat buttons at the bottom. Single theme by choice. */
+:root{
+  --bg:#FF9CCB; --dot:#FFB7DA; --ink:#24103F; --card:#FFFBF2; --soft:#F3E9DC;
+  --do:#12C48B; --dont:#FF4D5E; --sun:#FFD23F; --mute:#6B5A80;
+  --display:"Bagel Fat One","Arial Black",Impact,sans-serif;
+  --body:"Figtree",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overscroll-behavior:none}
+body{background:var(--bg) radial-gradient(var(--dot) 2.5px,transparent 3px) 0 0/22px 22px;color:var(--ink);font:600 16px/1.4 var(--body);-webkit-tap-highlight-color:transparent;overflow:hidden}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.app{height:100%;max-width:480px;margin:0 auto;display:flex;flex-direction:column;gap:10px;padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));position:relative}
+.stick{border:3px solid var(--ink);border-radius:16px;box-shadow:0 5px 0 var(--ink)}
+</style>
+</head>
+<body>
+<canvas id="fx" aria-hidden="true" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:30"></canvas>
+<div class="app">
+
+<style>
+.hud{display:flex;align-items:center;gap:8px}
+.logo{font:400 24px/1 var(--display);letter-spacing:.5px;margin-right:auto;white-space:nowrap;transform:rotate(-3deg);text-shadow:2px 2px 0 var(--sun)}
+.pill{background:var(--card);border:3px solid var(--ink);border-radius:999px;padding:4px 8px;font-weight:800;font-size:13px;white-space:nowrap}
+.pill.hot{background:var(--sun)}
+.mini{background:var(--card);border:3px solid var(--ink);border-radius:12px;height:36px;padding:0 9px;white-space:nowrap;flex:none;font-weight:800;font-size:13px;box-shadow:0 3px 0 var(--ink)}
+.mini:active{transform:translateY(3px);box-shadow:none}
+.mini.post{background:var(--ink);color:var(--card)}
+.lvl{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:800}
+.lvl .track{flex:1;height:14px;background:var(--card);border:3px solid var(--ink);border-radius:999px;overflow:hidden}
+.lvl .fill{height:100%;width:0;background:var(--sun);border-right:3px solid var(--ink);transition:width .5s cubic-bezier(.3,1.6,.5,1)}
+.note{font-size:12px;font-weight:800;color:var(--ink);text-align:center;margin:-4px 0 -2px}
+.lk{background:none;border:0;padding:2px 0;font-weight:800;font-size:12px;text-decoration:underline;color:inherit;text-transform:none;letter-spacing:0}
+</style>
+<header class="hud">
+  <div class="logo">should i?</div>
+  <span class="pill" id="streak">streak ×0</span>
+  <button class="mini" id="snd" type="button" aria-pressed="true" aria-label="Sound">♪ on</button>
+  <button class="mini post" id="openPost" type="button">+ Post</button>
+</header>
+<div class="lvl"><span id="lvlName">Lurker</span><div class="track"><div class="fill" id="lvlFill"></div></div><span id="xp">0 XP</span></div>
+<p class="note"><span id="total">Should I?</span> · <button class="lk" id="mineBtn" type="button">Your posts</button> · <button class="lk" id="rulesBtn" type="button">Rules</button></p>
+
+<style>
+.deck{flex:1;min-height:0;position:relative;display:flex}
+.card{flex:1;min-height:0;background:var(--card);border:3px solid var(--ink);border-radius:22px;box-shadow:0 7px 0 var(--ink);padding:16px;display:flex;flex-direction:column;gap:12px;overflow-y:auto;position:relative;touch-action:pan-y;user-select:none;-webkit-user-select:none;will-change:transform}
+.card.in{animation:pop .35s cubic-bezier(.3,1.5,.5,1)}
+@keyframes pop{from{transform:scale(.9) rotate(-2deg);opacity:.4}to{transform:none;opacity:1}}
+.meta{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em}
+.tag{background:var(--soft);border-radius:8px;padding:3px 8px}
+.meta .lk{margin-left:auto;font-size:11px;opacity:.7}
+.meta .tag+.clock{margin-left:auto}
+.clock{background:var(--ink);color:var(--card);border-radius:8px;padding:3px 8px;font-variant-numeric:tabular-nums;text-transform:none;letter-spacing:0}
+.q{font:400 clamp(26px,7.4vw,34px)/1.08 var(--display);margin:0;text-wrap:balance}
+.ctx{margin:0;font-size:16px;color:var(--mute);max-width:65ch}
+.q{margin-top:auto}.hint{margin-top:auto;text-align:center;font-size:13px;font-weight:800;color:var(--mute)}
+.stamp{position:absolute;top:38%;left:50%;font:400 44px/1 var(--display);padding:8px 16px;border:5px solid currentColor;border-radius:14px;background:var(--card);transform:translate(-50%,-50%) rotate(-12deg) scale(1);opacity:0;pointer-events:none;white-space:nowrap}
+.stamp.do{color:var(--do)} .stamp.dont{color:var(--dont)}
+.stamp.slam{animation:slam .45s cubic-bezier(.2,1.8,.4,1) forwards}
+@keyframes slam{from{opacity:0;transform:translate(-50%,-50%) rotate(-12deg) scale(2.6)}to{opacity:1;transform:translate(-50%,-50%) rotate(-12deg) scale(1)}}
+</style>
+<main class="deck" id="deck">
+  <article class="card done"><h1 class="head">Finding dilemmas…</h1></article>
+</main>
+
+<style>
+.acts{display:flex;gap:12px}
+.big{flex:1;min-width:0;height:64px;border:3px solid var(--ink);border-radius:18px;box-shadow:0 6px 0 var(--ink);font:400 22px/1 var(--display);letter-spacing:.5px;color:var(--ink);padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:transform .06s,box-shadow .06s}
+.big:active{transform:translateY(6px);box-shadow:none}
+.big.dont{background:var(--dont);color:#fff} .big.do{background:var(--do)} .big.next{background:var(--sun)}
+</style>
+<nav class="acts" id="acts" aria-label="Vote"></nav>
+
+<style>
+.you{align-self:flex-start;font-weight:800;font-size:12px;text-transform:uppercase;letter-spacing:.06em;border:3px solid var(--ink);border-radius:8px;padding:2px 8px;transform:rotate(-2deg)}
+.you.do{background:var(--do)} .you.dont{background:var(--dont);color:#fff}
+.head{font:400 34px/1.02 var(--display);margin:0}
+.sub{margin:0;font-weight:800}
+.bar{display:flex;height:40px;border:3px solid var(--ink);border-radius:12px;overflow:hidden;background:var(--soft);flex:none}
+.bar div{display:flex;align-items:center;font-weight:800;font-size:13px;padding:0 8px;white-space:nowrap;overflow:hidden;transition:width .7s cubic-bezier(.3,1.4,.5,1);width:50%}
+.bar .l{background:var(--dont);color:#fff} .bar .r{background:var(--do);justify-content:flex-end;border-left:3px solid var(--ink)}
+.bar.thin{height:22px} .bar.thin div{font-size:11px}
+.lab{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:2px 0 -6px}
+.out{background:var(--ink);color:var(--card);border-radius:12px;padding:10px 12px;font-weight:800}
+.out b{color:var(--sun)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.chip{background:var(--card);border:3px solid var(--ink);border-radius:999px;padding:6px 12px;font-weight:800;font-size:13px;box-shadow:0 3px 0 var(--ink)}
+.chip:active{transform:translateY(3px);box-shadow:none}
+.chip[aria-pressed="true"]{background:var(--sun)}
+.reps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.reps li{background:var(--soft);border-radius:12px;padding:8px 10px;border-left:8px solid var(--do);font-size:15px;user-select:text;-webkit-user-select:text}
+.reps li.dont{border-left-color:var(--dont)}
+.reps small{display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--mute)}
+.say{display:flex;gap:8px}
+.say input{flex:1;min-width:0;height:44px;border:3px solid var(--ink);border-radius:12px;padding:0 12px;background:#fff;user-select:text;-webkit-user-select:text}
+.say button{height:44px}
+.done{justify-content:center;text-align:center;align-items:center}
+.stats{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.stat{background:var(--soft);border-radius:14px;padding:10px 14px;min-width:92px}
+.stat b{display:block;font:400 28px/1 var(--display)}
+.stat span{font-size:12px;font-weight:800;color:var(--mute)}
+.chip.sun{background:var(--sun)} .chip:disabled{opacity:.5}
+.ctry{border:3px solid var(--ink);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:800}
+.ctry.do{background:var(--do)} .ctry.dont{background:var(--dont);color:#fff}
+.reps li.empty{border-left-color:var(--soft);color:var(--mute)}
+.toast.plain{font:800 14px/1.3 var(--body);color:var(--card);white-space:normal;max-width:86vw;text-align:center;animation-duration:2.4s}
+.toast{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:var(--ink);color:var(--sun);font:400 22px/1 var(--display);padding:10px 16px;border-radius:999px;z-index:40;pointer-events:none;animation:rise 1.1s ease-out forwards;white-space:nowrap}
+@keyframes rise{from{opacity:0;transform:translate(-50%,20px) scale(.8)}20%{opacity:1;transform:translate(-50%,0) scale(1.08)}to{opacity:0;transform:translate(-50%,-70px) scale(1)}}
+</style>
+
+<style>
+.sheet{position:fixed;inset:0;background:rgba(36,16,63,.55);z-index:50;display:flex;align-items:flex-end;justify-content:center}
+.sheet[hidden]{display:none}
+.panel{width:100%;max-width:480px;max-height:94%;overflow-y:auto;background:var(--card);border:3px solid var(--ink);border-bottom:0;border-radius:24px 24px 0 0;padding:16px;display:flex;flex-direction:column;gap:10px;animation:up .3s cubic-bezier(.3,1.3,.5,1)}
+@keyframes up{from{transform:translateY(60%)}to{transform:none}}
+.panel h2{font:400 28px/1 var(--display);margin:0}
+.panel label{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+.panel textarea,.panel input[type=text]{width:100%;border:3px solid var(--ink);border-radius:12px;padding:10px 12px;background:#fff;resize:none}
+.two{display:flex;gap:10px} .two>div{flex:1;min-width:0}
+#p-a{border-color:var(--dont)} #p-b{border-color:var(--do)}
+.dl{display:flex;gap:8px;flex-wrap:wrap}
+.dl input{position:absolute;opacity:0}
+.dl span{display:inline-block;border:3px solid var(--ink);border-radius:999px;padding:6px 14px;font-weight:800;font-size:14px;letter-spacing:0;text-transform:none;color:var(--ink);background:var(--card)}
+.dl input:checked+span{background:var(--sun)}
+.dl input:focus-visible+span{outline:3px solid var(--ink);outline-offset:3px}
+.minelist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.minelist .empty{color:var(--mute)}
+.minerow{width:100%;text-align:left;background:var(--soft);border:0;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.minerow small{color:var(--mute);font-weight:800;font-size:12px}
+.rules{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:15px}
+.err a{color:inherit}
+.err{color:var(--dont);font-weight:800;font-size:14px;min-height:1.2em;margin:0}
+</style>
+<div class="sheet" id="sheet" hidden>
+  <form class="panel" id="postForm" role="dialog" aria-modal="true" aria-labelledby="pt">
+    <h2 id="pt">What can't you decide?</h2>
+    <div><label for="p-q">The dilemma, in one line</label>
+      <textarea id="p-q" rows="2" maxlength="110" placeholder="Should I text my ex happy new year?"></textarea></div>
+    <div><label for="p-ctx">Context, if it needs any</label>
+      <textarea id="p-ctx" rows="2" maxlength="180" placeholder="We ended it in March. I still have their hoodie."></textarea></div>
+    <div class="two">
+      <div><label for="p-a">Left side</label><input type="text" id="p-a" maxlength="12" placeholder="DON'T"></div>
+      <div><label for="p-b">Right side</label><input type="text" id="p-b" maxlength="12" placeholder="DO IT"></div>
+    </div>
+    <div><label>I decide in</label>
+      <div class="dl">
+        <label><input type="radio" name="dl" id="dl-1" value="1"><span>1 hour</span></label>
+        <label><input type="radio" name="dl" id="dl-24" value="24" checked><span>24 hours</span></label>
+        <label><input type="radio" name="dl" id="dl-72" value="72"><span>3 days</span></label>
+      </div></div>
+    <p class="err" id="p-err" role="alert"></p>
+    <div class="acts">
+      <button class="big" type="button" data-close style="background:var(--card);flex:.6">Cancel</button>
+      <button class="big next" type="submit" id="p-go">Post it</button>
+    </div>
+  </form>
+</div>
+
+<div class="sheet" id="mineSheet" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="mt">
+    <h2 id="mt">Your posts</h2>
+    <ul class="minelist" id="mineList"></ul>
+    <div class="acts"><button class="big" type="button" data-close style="background:var(--card)">Close</button></div>
+  </div>
+</div>
+<div class="sheet" id="rulesSheet" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="rt">
+    <h2 id="rt">How this works</h2>
+    <ul class="rules">
+      <li>Post something you can't decide. Name the two sides. Pick a deadline.</li>
+      <li>Strangers vote. You only see the split after you vote yourself.</li>
+      <li>When you've decided, come back and say what you did.</li>
+      <li>No real names, links, handles or phone numbers. Talk about your side of it.</li>
+      <li>Replies are one line, typed by a person. No pasting.</li>
+      <li>Report anything that targets someone. Reported posts come down.</li>
+      <li>No account. We keep a random id in a cookie so you get one vote, your country for the split, and a scrambled network address to stop spam. Nothing else.</li>
+    </ul>
+    <div class="acts"><button class="big next" type="button" data-close>Got it</button></div>
+  </div>
+</div>
+
+</div>
+<script>
+const LV=[[0,'Lurker'],[40,'Juror'],[100,'Loud friend'],[180,'Menace'],[300,'Oracle']];
+const KEY='shouldi.live.v1';
+let S={xp:0,streak:0,best:0,agree:0,n:0,sound:true};
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
+let queue=[],seen=new Set(),tick=null,ac=null,busy=false;
+const $=id=>document.getElementById(id);
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const fmt=n=>Number(n||0).toLocaleString('en');
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const deep=(location.pathname.match(/^\/d\/([a-z0-9]{7})$/)||[])[1];
+let regions=null;try{regions=new Intl.DisplayNames(['en'],{type:'region'})}catch(e){}
+const place=c=>{try{return regions?regions.of(c):c}catch(e){return c}};
+
+async function api(path,body){
+  let r;
+  try{r=await fetch('/api'+path,body!==undefined?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{})}
+  catch(e){throw Object.assign(new Error('Can\'t reach the server. Check your connection.'),{code:'net'})}
+  let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok)throw Object.assign(new Error(j.msg||'Something broke. Try again.'),{code:j.error||'server'});
+  return j;
+}
+function left(d){
+  const ms=d.ends-Date.now();if(ms<=0)return null;
+  const s=Math.floor(ms/1e3),dd=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
+  return dd?dd+'d '+h+'h':h?h+'h '+m+'m':m+'m '+String(s%60).padStart(2,'0')+'s';
+}
+function beep(f,d,type){
+  if(!S.sound)return;
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.type=type||'square';o.frequency.value=f;g.gain.setValueAtTime(.07,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}
+}
+function toast(t,plain){const e=el('div','toast'+(plain?' plain':''),t);document.body.appendChild(e);setTimeout(()=>e.remove(),plain?2400:1150)}
+function level(){let i=0;LV.forEach((l,k)=>{if(S.xp>=l[0])i=k});const lo=LV[i][0],hi=LV[i+1]?LV[i+1][0]:lo+200;return{i,name:LV[i][1],p:Math.min(100,(S.xp-lo)/(hi-lo)*100)}}
+function gain(n){const before=level().i;S.xp+=n;hud();save();toast('+'+n+' XP');if(level().i>before)setTimeout(()=>{toast('Level up: '+level().name);beep(880,.25,'triangle')},700)}
+function hud(){
+  const l=level();$('lvlName').textContent=l.name;$('lvlFill').style.width=l.p+'%';$('xp').textContent=S.xp+' XP';
+  $('streak').textContent='streak ×'+S.streak;$('streak').classList.toggle('hot',S.streak>=2);
+  $('snd').textContent=S.sound?'♪ on':'♪ off';$('snd').setAttribute('aria-pressed',S.sound);
+}
+async function stats(){try{const s=await api('/stats');$('total').textContent=fmt(s.verdicts)+(s.verdicts===1?' verdict':' verdicts')+' so far'}catch(e){$('total').textContent='Should I?'}}
+
+/* confetti */
+const fx=$('fx'),cx=fx.getContext('2d');let bits=[],raf=0;
+function burst(color){
+  if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+  fx.width=innerWidth;fx.height=innerHeight;
+  const cols=[color,'#FFD23F','#24103F','#FFFBF2'];
+  for(let i=0;i<70;i++)bits.push({x:innerWidth/2,y:innerHeight*.45,vx:(Math.random()-.5)*16,vy:-Math.random()*14-3,s:6+Math.random()*8,c:cols[i%4],r:Math.random()*6,life:60});
+  if(!raf)raf=requestAnimationFrame(step);
+}
+function step(){
+  cx.clearRect(0,0,fx.width,fx.height);
+  bits.forEach(b=>{b.x+=b.vx;b.y+=b.vy;b.vy+=.55;b.r+=.2;b.life--;cx.save();cx.translate(b.x,b.y);cx.rotate(b.r);cx.fillStyle=b.c;cx.fillRect(-b.s/2,-b.s/2,b.s,b.s*.6);cx.restore()});
+  bits=bits.filter(b=>b.life>0);
+  raf=bits.length?requestAnimationFrame(step):(cx.clearRect(0,0,fx.width,fx.height),0);
+}
+function clock(d,node,decided){
+  clearInterval(tick);
+  const put=()=>{const l=left(d);node.textContent=decided?'decided':l?'decides in '+l:'deciding now'};
+  put();tick=setInterval(put,1000);
+}
+function stage(){const deck=$('deck'),acts=$('acts');deck.textContent='';acts.textContent='';clearInterval(tick);return[deck,acts]}
+function note(head,sub,btn,fn){
+  const[deck,acts]=stage(),card=el('article','card in done');
+  card.append(el('h1','head',head));if(sub)card.append(el('p','sub',sub));deck.append(card);
+  if(btn){const b=el('button','big next',btn);b.type='button';b.onclick=fn;acts.append(b)}
+  return card;
+}
+async function more(){
+  const f=await api('/feed');
+  f.items.forEach(d=>{if(!seen.has(d.id)){seen.add(d.id);queue.push(d)}});
+}
+async function next(){
+  if(!queue.length){
+    note('Finding dilemmas…');
+    try{await more()}catch(e){return note('Can\'t load right now.',e.message,'Try again',next)}
+  }
+  const d=queue.shift();
+  d?ask(d):finished();
+}
+function share(d,btn,label){
+  const url=location.origin+'/d/'+d.id;
+  const t=d.va+d.vb,top=d.va>=d.vb?'a':'b',pct=t?Math.round((top==='a'?d.va:d.vb)/t*100):0;
+  const text=d.mine||!t?'"'+d.q+'" '+d.a+' or '+d.b+'? Cast your verdict.':'"'+d.q+'" '+pct+'% of '+fmt(t)+' strangers said '+(top==='a'?d.a:d.b)+'. What would you say?';
+  if(navigator.share){navigator.share({title:'Should I?',text,url}).catch(()=>{});return}
+  (navigator.clipboard?navigator.clipboard.writeText(text+' '+url):Promise.reject()).then(()=>{btn.textContent='Link copied'},()=>{btn.textContent=url});
+  setTimeout(()=>btn.textContent=label,2200);
+}
+function ask(d){
+  const[deck,acts]=stage(),card=el('article','card in');
+  const meta=el('div','meta');meta.append(el('span','tag',fmt(d.n)+(d.n===1?' verdict':' verdicts')));
+  const rp=el('button','lk','Report');rp.type='button';rp.onclick=async()=>{try{await api('/d/'+d.id+'/report',{});toast('Reported. Thanks.',1)}catch(e){toast(e.message,1)}next()};
+  const ck=el('span','clock');meta.append(rp,ck);clock(d,ck,d.decided);
+  const sd=el('div','stamp dont',d.a),su=el('div','stamp do',d.b);
+  card.append(meta,el('h1','q',d.q));
+  if(d.ctx)card.append(el('p','ctx',d.ctx));
+  card.append(el('p','hint','Swipe the card, or tap a side'),sd,su);
+  deck.append(card);
+  const bl=el('button','big dont','← '+d.a),br=el('button','big do',d.b+' →');bl.type=br.type='button';
+  bl.onclick=()=>cast(d,'a',card,sd);br.onclick=()=>cast(d,'b',card,su);
+  acts.append(bl,br);
+  let sx=0,dx=0,drag=false;
+  card.addEventListener('pointerdown',e=>{if(card.dataset.locked||e.target.closest('button'))return;drag=true;sx=e.clientX;dx=0;card.setPointerCapture(e.pointerId);card.classList.remove('in')});
+  card.addEventListener('pointermove',e=>{if(!drag)return;dx=e.clientX-sx;card.style.transform='translateX('+dx+'px) rotate('+dx/18+'deg)';const k=Math.min(1,Math.abs(dx)/90);sd.style.opacity=dx<0?k:0;su.style.opacity=dx>0?k:0});
+  const up=()=>{if(!drag)return;drag=false;card.style.transition='transform .25s cubic-bezier(.3,1.5,.5,1)';card.style.transform='';setTimeout(()=>card.style.transition='',260);
+    if(dx<-90)cast(d,'a',card,sd);else if(dx>90)cast(d,'b',card,su);else{sd.style.opacity=su.style.opacity=0}};
+  card.addEventListener('pointerup',up);card.addEventListener('pointercancel',up);
+}
+async function cast(d,side,card,stamp){
+  if(card.dataset.locked)return;card.dataset.locked=1;
+  stamp.style.opacity='';stamp.classList.add('slam');
+  burst(side==='a'?'#FF4D5E':'#12C48B');beep(side==='a'?196:392,.12);setTimeout(()=>beep(side==='a'?147:587,.16),90);
+  try{navigator.vibrate&&navigator.vibrate(18)}catch(e){}
+  const wait=new Promise(r=>setTimeout(r,620));
+  let r;
+  try{r=await api('/d/'+d.id+'/vote',{side});await wait}
+  catch(e){toast(e.message,1);if(e.code==='gone'||e.code==='own')return next();delete card.dataset.locked;stamp.classList.remove('slam');return}
+  // Did you read the crowd? Compare with everyone else's votes, not counting yours.
+  const oa=r.va-(side==='a'?1:0),ob=r.vb-(side==='b'?1:0),match=oa===ob||(oa>ob?'a':'b')===side;
+  S.n++;if(match){S.streak++;S.agree++;S.best=Math.max(S.best,S.streak)}else S.streak=0;
+  gain(10+(match?Math.min(S.streak,5)*2:0));stats();
+  result(r);
+}
+function bar(a,b,la,lb,thin){
+  const t=a+b,pa=t?Math.round(a/t*100):50,lim=thin?14:24,w=Math.max(lim,Math.min(100-lim,pa));
+  const box=el('div','bar'+(thin?' thin':'')),l=el('div','l',la),r=el('div','r',lb);box.append(l,r);
+  requestAnimationFrame(()=>{l.style.width=w+'%';r.style.width=(100-w)+'%'});
+  return box;
+}
+function result(d){
+  const[deck,acts]=stage(),card=el('article','card in'),t=d.va+d.vb,mine=d.my&&d.my.side;
+  const meta=el('div','meta');meta.append(el('span','tag',d.mine?'Your dilemma':fmt(t)+(t===1?' verdict':' verdicts')));const ck=el('span','clock');meta.append(ck);clock(d,ck,!!d.outcome);
+  card.append(meta,el('p','ctx',d.q));
+  const top=d.va>=d.vb?'a':'b',pct=t?Math.round((top==='a'?d.va:d.vb)/t*100):0;
+  if(!t){
+    card.append(el('h1','head','It\'s live. No verdicts yet.'),el('p','sub','Send it to the group chat. The clock is already running.'));
+  }else{
+    if(mine)card.append(el('span','you '+(mine==='a'?'dont':'do'),'You said '+(mine==='a'?d.a:d.b)));
+    card.append(el('h1','head',d.va===d.vb?'Dead even. '+fmt(t)+' verdicts.':pct+'% said '+(top==='a'?d.a:d.b)));
+    if(mine&&t>1&&d.va!==d.vb)card.append(el('p','sub',mine===top?(S.streak>1?'You\'re with the crowd. Streak ×'+S.streak+'.':'You\'re with the crowd.'):'You went against '+pct+'% of people.'));
+    if(mine&&t===1)card.append(el('p','sub','First verdict. You set the tone.'));
+    card.append(bar(d.va,d.vb,d.a+' '+fmt(d.va),fmt(d.vb)+' '+d.b));
+    const bt=d.ba+d.bb;
+    if(bt>=3){card.append(el('p','lab','People who\'ve been there ('+fmt(bt)+')'));card.append(bar(d.ba,d.bb,Math.round(d.ba/bt*100)+'%',Math.round(d.bb/bt*100)+'%',1))}
+    const cs=(d.countries||[]).filter(c=>c.a+c.b>=3);
+    if(cs.length>1){card.append(el('p','lab','By country'));const row=el('div','row');
+      cs.forEach(c=>{const s=c.a>=c.b?'a':'b',p=Math.round((s==='a'?c.a:c.b)/(c.a+c.b)*100);row.append(el('span','ctry '+(s==='a'?'dont':'do'),place(c.c)+' '+p+'% '+(s==='a'?d.a:d.b)))});card.append(row)}
+  }
+  if(d.outcome){const did=d.outcome==='a'?d.a:d.b,o=el('div','out');o.append(d.mine?'You said you did: ':'What they did: ');o.append(el('b','',did+'.'));if(t&&d.va!==d.vb)o.append(d.outcome===top?' With the crowd.':d.mine?' Against the crowd.':' They did it anyway.');card.append(o)}
+  else if(d.mine){
+    card.append(el('p','lab','Decided? Tell everyone what you did'));const row=el('div','row');
+    [['a',d.a],['b',d.b]].forEach(x=>{const b=el('button','chip','I did: '+x[1]);b.type='button';b.onclick=async()=>{b.disabled=true;try{const r=await api('/d/'+d.id+'/outcome',{side:x[0]});burst('#FFD23F');result(r)}catch(e){toast(e.message,1);b.disabled=false}};row.append(b)});card.append(row);
+  }
+  const row=el('div','row');
+  if(mine){const bt=el('button','chip','I\'ve been there');bt.type='button';bt.setAttribute('aria-pressed',!!d.my.been);
+    bt.onclick=async()=>{const on=!d.my.been;bt.disabled=true;try{await api('/d/'+d.id+'/been',{on});d.my.been=on;bt.setAttribute('aria-pressed',on);if(on){gain(5);beep(660,.08,'triangle')}}catch(e){toast(e.message,1)}bt.disabled=false};row.append(bt)}
+  const lbl=d.mine?'Share to get verdicts':'Share result',sh=el('button','chip'+(d.mine?' sun':''),lbl);sh.type='button';sh.onclick=()=>share(d,sh,lbl);row.append(sh);card.append(row);
+  card.append(el('p','lab','One-liners'));
+  const ul=el('ul','reps');
+  const add=(r,first)=>{const li=el('li',r.side==='a'?'dont':'');li.append(el('small','',(r.me?'You · ':'')+(r.side==='a'?d.a:d.b)+(r.been?' · been there':'')),r.text);first?ul.prepend(li):ul.append(li)};
+  (d.replies||[]).forEach(r=>add(r));
+  if(!ul.children.length)ul.append(el('li','empty',d.mine?'Nothing yet. Replies show up here.':'No replies yet. Yours could be first.'));
+  card.append(ul);
+  if(mine&&!d.replied){const f=el('form','say'),inp=el('input');inp.type='text';inp.id='reply';inp.maxLength=90;inp.placeholder='One line. Typed, not pasted.';inp.setAttribute('aria-label','Your one-line reply');inp.autocomplete='off';inp.enterKeyHint='send';
+    inp.addEventListener('paste',e=>{e.preventDefault();toast('Type it yourself',1)});inp.addEventListener('drop',e=>e.preventDefault());
+    const sb=el('button','chip','Send');sb.type='submit';f.append(inp,sb);
+    f.onsubmit=async e=>{e.preventDefault();const text=inp.value.trim();if(text.length<3||sb.disabled)return;sb.disabled=true;
+      try{const r=await api('/d/'+d.id+'/reply',{text});const em=ul.querySelector('.empty');if(em)em.remove();add(r.reply,1);d.replied=true;f.remove();gain(15);beep(520,.1,'triangle')}
+      catch(er){toast(er.message,1);sb.disabled=false}};
+    card.append(f)}
+  deck.append(card);
+  const nx=el('button','big next','Next dilemma →');nx.type='button';nx.onclick=()=>{beep(330,.06);next()};acts.append(nx);
+}
+function finished(){
+  const[deck,acts]=stage(),card=el('article','card in done');
+  card.append(el('h1','head',S.n?'You judged everything.':'Nothing to judge yet.'),el('p','sub',S.n?'New dilemmas land all day. Post yours while you wait.':'Be the first. Post the thing you can\'t decide.'));
+  const st=el('div','stats');
+  [[S.n,'verdicts'],[S.n?Math.round(S.agree/S.n*100)+'%':'0%','with the crowd'],['×'+S.best,'best streak'],[level().name,'level']].forEach(x=>{const d=el('div','stat');d.append(el('b','',String(x[0])),el('span','',x[1]));st.append(d)});
+  card.append(st);deck.append(card);
+  const again=el('button','big','Check again'),post=el('button','big next','Post yours');again.type=post.type='button';again.style.background='var(--card)';
+  again.onclick=next;post.onclick=openPost;acts.append(again,post);
+}
+/* sheets */
+const sheets=['sheet','mineSheet','rulesSheet'];
+const closeAll=()=>sheets.forEach(s=>$(s).hidden=true);
+sheets.forEach(s=>$(s).addEventListener('click',e=>{if(e.target===$(s)||e.target.dataset.close!=null)closeAll()}));
+function openPost(){closeAll();$('sheet').hidden=false;$('p-err').textContent='';$('p-q').focus()}
+$('openPost').onclick=openPost;
+$('rulesBtn').onclick=()=>{closeAll();$('rulesSheet').hidden=false};
+$('mineBtn').onclick=async()=>{
+  closeAll();$('mineSheet').hidden=false;const ul=$('mineList');ul.textContent='';ul.append(el('li','empty','Loading…'));
+  try{const m=await api('/mine');ul.textContent='';
+    if(!m.items.length)ul.append(el('li','empty','You haven\'t posted yet. They\'re kept on this device\'s browser, so use the same one to come back.'));
+    m.items.forEach(d=>{const li=el('li'),b=el('button','minerow');b.type='button';b.append(el('b','',d.q),el('small','',fmt(d.va+d.vb)+(d.va+d.vb===1?' verdict · ':' verdicts · ')+(d.outcome?'decided':left(d)?left(d)+' left':'time\'s up, tell us what you did')));
+      b.onclick=async()=>{closeAll();try{result(await api('/d/'+d.id))}catch(e){toast(e.message,1)}};li.append(b);ul.append(li)});
+  }catch(e){ul.textContent='';ul.append(el('li','empty',e.message))}
+};
+$('postForm').addEventListener('submit',async e=>{
+  e.preventDefault();if(busy)return;
+  const err=$('p-err');err.textContent='';
+  const q=$('p-q').value.trim();
+  if(q.length<8){err.textContent='Write the dilemma first. One line is enough.';$('p-q').focus();return}
+  const hours=+(document.querySelector('input[name=dl]:checked')||{value:24}).value;
+  busy=true;$('p-go').textContent='Posting…';
+  try{
+    const d=await api('/d',{q,ctx:$('p-ctx').value,a:$('p-a').value,b:$('p-b').value,hours});
+    $('postForm').reset();closeAll();result(d);gain(20);burst('#FFD23F');beep(523,.1,'triangle');setTimeout(()=>beep(784,.18,'triangle'),110);
+  }catch(x){
+    if(x.code==='care'){err.textContent='This sounds heavier than a vote can hold. Please talk to someone who can help: ';const a=el('a','','findahelpline.com');a.href='https://findahelpline.com';a.target='_blank';a.rel='noopener';err.append(a)}
+    else err.textContent=x.message;
+  }
+  busy=false;$('p-go').textContent='Post it';
+});
+$('snd').onclick=()=>{S.sound=!S.sound;hud();save();beep(440,.08)};
+addEventListener('keydown',e=>{
+  if(sheets.some(s=>!$(s).hidden)){if(e.key==='Escape')closeAll();return}
+  if(/INPUT|TEXTAREA/.test(document.activeElement.tagName))return;
+  const b=$('acts').querySelectorAll('button');
+  if(e.key==='ArrowLeft'&&b.length===2)b[0].click();
+  if(e.key==='ArrowRight'&&b.length)b[b.length-1].click();
+});
+(async function boot(){
+  hud();stats();
+  if(deep){
+    try{const d=await api('/d/'+deep);seen.add(d.id);if(d.voted||d.mine)return result(d);queue.push(d)}
+    catch(e){toast(e.code==='gone'?'That dilemma is gone. Here are others.':e.message,1)}
+  }
+  next();
+})();
+</script>
+</body>
+</html>
