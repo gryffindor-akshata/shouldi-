@@ -1,6 +1,6 @@
 # Should I?
 
-Post the thing you can't decide. Strangers vote. No account.
+Someone can't decide. You nudge their creature to an answer, the crowd pulls it to where the vote landed, and later the writer comes back to say what they did. No account.
 
 One Cloudflare Worker serves the page, the API and link previews. Data lives in a D1 database.
 
@@ -44,6 +44,8 @@ npm run dev
 - Posts that read like a crisis are not published; the poster is pointed to findahelpline.com.
 - Page views never write to the database; the feed and the verdict counter are cached in memory for 30 to 60 seconds.
 - A poster can move a post to another phone with a private one-time link.
+- One-liners hide after 2 reports from different networks; `/admin` can restore them.
+- Every letter gets a made-up name and a creature chosen from its topic. The writer can swap the creature, and can mark a letter serious for a calmer version.
 - A post hides itself after 5 reports from different networks. `/admin` can take down, restore, or mark a post as "keep".
 
 ## Changing things

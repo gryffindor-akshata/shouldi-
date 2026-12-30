@@ -10,7 +10,7 @@ li{border-bottom:1px solid #ddd;padding:10px 0;list-style:none} ul{padding:0}
 </style></head><body>
 <h1>Moderation</h1>
 <form id="f"><input id="k" type="password" placeholder="Admin key" autocomplete="off"> <button>Load posts</button></form>
-<p id="msg"></p><ul id="list"></ul>
+<p id="msg"></p><h2>Letters</h2><ul id="list"></ul><h2>One-liners</h2><ul id="lines"></ul>
 <script>
 let key='';const $=i=>document.getElementById(i);
 async function call(path,body){const r=await fetch('/api/admin/'+path,{method:body?'POST':'GET',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw new Error(j.msg||'Failed');return j}
@@ -20,6 +20,9 @@ async function load(){$('msg').textContent='Loading';try{const j=await call('lis
   const r=document.createElement('span');r.className='r';r.textContent=d.reports>0?' '+d.reports+' reports':'';
   const b1=document.createElement('button');b1.textContent=d.hidden?'Put back':'Take down';b1.onclick=async()=>{await call('set',{id:d.id,hidden:!d.hidden});load()};
   const b2=document.createElement('button');b2.textContent='Keep, ignore reports';b2.onclick=async()=>{await call('set',{id:d.id,keep:true});load()};
-  const row=document.createElement('div');row.append(b1,' ',b2);li.append(q,r,document.createElement('br'),s,row);ul.append(li)})}catch(e){$('msg').textContent=e.message}}
+  const row=document.createElement('div');row.append(b1,' ',b2);li.append(q,r,document.createElement('br'),s,row);ul.append(li)});
+ const ll=$('lines');ll.textContent='';j.lines.forEach(l=>{const li=document.createElement('li');if(l.hidden)li.className='h';const t=document.createElement('b');t.textContent=l.text;const r=document.createElement('span');r.className='r';r.textContent=l.flags>0?' '+l.flags+' reports':'';const s=document.createElement('small');s.textContent=' on: '+l.q;
+  const b1=document.createElement('button');b1.textContent=l.hidden?'Put back':'Take down';b1.onclick=async()=>{await call('line',{id:l.id,hidden:!l.hidden});load()};const b2=document.createElement('button');b2.textContent='Keep, ignore reports';b2.onclick=async()=>{await call('line',{id:l.id,keep:true});load()};
+  const row=document.createElement('div');row.append(b1,' ',b2);li.append(t,r,document.createElement('br'),s,row);ll.append(li)})}catch(e){$('msg').textContent=e.message}}
 $('f').onsubmit=e=>{e.preventDefault();key=$('k').value;load()};
 </script></body></html>

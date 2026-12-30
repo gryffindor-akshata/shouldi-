@@ -14,14 +14,16 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS reports(d TEXT NOT NULL, voter TEXT NOT NULL, PRIMARY KEY(d, voter))",
   "CREATE TABLE IF NOT EXISTS hits(k TEXT PRIMARY KEY, n INTEGER NOT NULL, exp INTEGER NOT NULL)"
 ];
-SCHEMA.push("CREATE TABLE IF NOT EXISTS boats( d TEXT NOT NULL, voter TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(d, voter))", "CREATE INDEX IF NOT EXISTS boats_voter ON boats(voter)");
+SCHEMA.push("CREATE TABLE IF NOT EXISTS boats( d TEXT NOT NULL, voter TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(d, voter))", "CREATE INDEX IF NOT EXISTS boats_voter ON boats(voter)", "CREATE TABLE IF NOT EXISTS flags( r INTEGER NOT NULL, voter TEXT NOT NULL, PRIMARY KEY(r, voter))");
 // Columns added after the first release. Added only if missing, so an older database upgrades itself.
-const COLUMNS = { note: 'TEXT', claim: 'TEXT', boats: 'INTEGER NOT NULL DEFAULT 0', place: 'TEXT' };
+const COLUMNS = { note: 'TEXT', claim: 'TEXT', boats: 'INTEGER NOT NULL DEFAULT 0', place: 'TEXT', look: 'TEXT', calm: 'INTEGER NOT NULL DEFAULT 0', outat: 'INTEGER' };
 let ready = null;
 async function setup(env) {
   await env.DB.batch(SCHEMA.map(q => env.DB.prepare(q)));
   const have = new Set((await env.DB.prepare('PRAGMA table_info(dilemmas)').all()).results.map(c => c.name));
   for (const [name, type] of Object.entries(COLUMNS)) if (!have.has(name)) await env.DB.prepare(`ALTER TABLE dilemmas ADD COLUMN ${name} ${type}`).run();
+  const rep = new Set((await env.DB.prepare('PRAGMA table_info(replies)').all()).results.map(c => c.name));
+  if (!rep.has('flags')) await env.DB.prepare('ALTER TABLE replies ADD COLUMN flags INTEGER NOT NULL DEFAULT 0').run();
 }
 const init = env => (ready ||= setup(env).catch(e => { ready = null; throw e; }));
 // Short-lived memory caches, so a page view costs no database writes and very few reads.
@@ -32,6 +34,7 @@ const LIMITS = { post: [5, 3600], reply: [30, 3600], report: [20, 3600], pervote
 // Only actions that write are limited. Page views are never counted in the database.
 // pervote: at most 8 votes on one dilemma from one network per day, so a shared wifi can vote but a script can't stuff a poll.
 const AUTO_HIDE_AT = 5; // reports from different people before a post hides itself
+const HIDE_LINE_AT = 2; // reports from different people before a one-liner hides itself
 
 const J = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const fail = (code, msg, s = 400) => J({ error: code, msg }, s);
@@ -43,6 +46,34 @@ const newId = () => { const a = crypto.getRandomValues(new Uint8Array(8)); retur
 const CONTACT = /(https?:\/\/|www\.|\b[\w-]+\.(com|in|net|org|io|co|xyz|me|app|ly|gg)\b|@[\w.]{2,}|\d[\d\s().-]{8,}\d)/i;
 // The one content rule: someone in crisis gets pointed to people who can help, not put up for a public vote.
 const CRISIS = /(kill(ing)? myself|suicid|end(ing)? my life|end it all|take my (own )?life|self[\s-]?harm|hurt(ing)? myself|cut(ting)? myself|(don'?t|do not) want to (live|be alive|exist)|want to die|better off dead)/i;
+
+// Never publish these, in letters or in replies.
+const CRUEL = /\b(kys|kill (your|ur)\s?self|end (your|ur)\s?self|neck (your|ur)\s?self|go die|hang (your|ur)\s?self)\b/i;
+
+// Every letter gets a made-up name and a creature. Both come from the letter itself, so nothing extra is stored
+// until the writer picks a different creature.
+const ONE = ['Quiet', 'Spare', 'Odd', 'Late', 'Paper', 'Velvet', 'Soft', 'Extra', 'Lucky', 'Midnight', 'Second', 'Salty', 'Window', 'Pocket', 'Borrowed', 'Tiny', 'Loud', 'Cold', 'Plan', 'Half', 'Secret', 'Warm', 'Sunday', 'Lost'];
+const TWO = ['Fox', 'Key', 'Sock', 'Train', 'Moon', 'Toast', 'Seat', 'Button', 'Lemon', 'Umbrella', 'Noodle', 'Pickle', 'Ticket', 'Kettle', 'Pigeon', 'Biscuit', 'Glove', 'Radio', 'Peach', 'Cactus', 'Spoon', 'Balloon', 'Slipper', 'Mango'];
+const SHAPES = ['gum', 'tall', 'round', 'wide'], COLORS = ['#FF7A45', '#6FB3B8', '#9A6BFF', '#EE3B2F', '#FF7DB0', '#4FB477', '#F2C230'];
+const PROPS = ['flower', 'leaf', 'curl', 'sock', 'phones', 'gift', 'case', 'phone', 'coins', 'tie', 'heart'];
+const ABOUT = [
+  ['flower', /\b(wedding|bridesmaid|bride|groom|marry|married|engaged|fianc)/i],
+  ['phone', /\b(text|texts|texting|dm|message|call|reply|my ex|ghost)/i],
+  ['coins', /\$|£|€|₹|\b(rent|money|pay|paid|afford|loan|lend|salary|bill|split|debt|buy|sell)\b/i],
+  ['tie', /\b(job|work|boss|quit|raise|manager|career|resign|office|startup)\b/i],
+  ['gift', /\b(birthday|party|gift|present|christmas|\d0th)\b/i],
+  ['case', /\b(move|moving|city|trip|travel|flight|holiday|abroad|country)\b/i],
+  ['phones', /\b(flatmate|roommate|housemate|neighbou?r|noise|loud|snor)/i],
+  ['heart', /\b(love|crush|date|dating|boyfriend|girlfriend|kiss|confess|relationship|husband|wife)\b/i],
+];
+const num = (id, salt) => { let h = 2166136261 ^ salt; for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619); h ^= h >>> 15; return (h >>> 0); };
+const nameOf = id => `${ONE[num(id, 1) % ONE.length]} ${TWO[num(id, 2) % TWO.length]}`;
+const lookOf = d => {
+  if (d.look) return d.look;
+  const hit = ABOUT.find(([, re]) => re.test(d.q)) || ABOUT.find(([, re]) => re.test(d.ctx || ''));
+  return [SHAPES[num(d.id, 3) % 4], COLORS[num(d.id, 4) % COLORS.length], hit ? hit[0] : PROPS[num(d.id, 5) % 4]].join('|');
+};
+const goodLook = l => { const [s, c, p] = String(l || '').split('|'); return SHAPES.includes(s) && COLORS.includes(c) && PROPS.includes(p); };
 
 async function sha(s) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
@@ -64,7 +95,7 @@ function places(req) {
   return { city: city ? `${city}, ${region || cn}` : '', region: region ? `${region}, ${cn}` : '', country: cn };
 }
 const getD = (env, id) => env.DB.prepare('SELECT * FROM dilemmas WHERE id=? AND hidden=0').bind(id).first();
-const base = (d, sid) => ({ id: d.id, q: d.q, ctx: d.ctx, a: d.a, b: d.b, place: d.place || '', ends: d.ends, n: d.va + d.vb, decided: !!d.outcome, mine: d.owner === sid });
+const base = (d, sid) => ({ id: d.id, q: d.q, ctx: d.ctx, a: d.a, b: d.b, place: d.place || '', name: nameOf(d.id), look: lookOf(d), calm: !!d.calm, ends: d.ends, n: d.va + d.vb, decided: !!d.outcome, mine: d.owner === sid });
 
 // The split, replies and outcome are only sent to people who have voted, or to the poster.
 async function full(env, d, sid, country) {
@@ -74,14 +105,14 @@ async function full(env, d, sid, country) {
   if (!v && !o.mine) return o;
   Object.assign(o, { va: d.va, vb: d.vb, ba: d.ba, bb: d.bb, outcome: d.outcome, note: d.note || '', boats: d.boats || 0, my: v ? { side: v.side, been: !!v.been } : null });
   const [reps, ctys, home, mine, boat] = await env.DB.batch([
-    env.DB.prepare('SELECT voter,side,been,text FROM replies WHERE d=? AND hidden=0 ORDER BY id DESC LIMIT 40').bind(d.id),
+    env.DB.prepare('SELECT id,voter,side,been,text FROM replies WHERE d=? AND hidden=0 ORDER BY id DESC LIMIT 40').bind(d.id),
     env.DB.prepare("SELECT country c, SUM(side='a') a, SUM(side='b') b FROM votes WHERE d=? GROUP BY country ORDER BY COUNT(*) DESC LIMIT 4").bind(d.id),
     env.DB.prepare("SELECT SUM(side='a') a, SUM(side='b') b FROM votes WHERE d=? AND country=?").bind(d.id, country),
     env.DB.prepare('SELECT 1 x FROM replies WHERE d=? AND voter=?').bind(d.id, sid),
     env.DB.prepare('SELECT 1 x FROM boats WHERE d=? AND voter=?').bind(d.id, sid),
   ]);
   o.inboat = boat.results.length > 0;
-  o.replies = reps.results.map(r => ({ text: r.text, side: r.side, been: !!r.been, me: r.voter === sid }));
+  o.replies = reps.results.map(r => ({ id: r.id, text: r.text, side: r.side, been: !!r.been, me: r.voter === sid }));
   o.replied = mine.results.length > 0;
   o.countries = ctys.results.filter(c => c.c && c.c !== 'XX' && c.c !== 'T1');
   o.home = { c: country, a: home.results[0]?.a || 0, b: home.results[0]?.b || 0 };
@@ -119,6 +150,14 @@ async function api(req, env, url, sid, who, country) {
     const done = new Set((await env.DB.prepare('SELECT d FROM votes WHERE voter=?').bind(sid).all()).results.map(x => x.d));
     return J({ items: cache.feed.filter(d => d.owner !== sid && !done.has(d.id)).slice(0, 25).map(d => base(d, sid)) });
   }
+  if (p[0] === 'endings' && !post) {
+    // Letters you voted on whose writer has said what they did, newest first.
+    const [r, w] = await env.DB.batch([
+      env.DB.prepare('SELECT d.*, v.side my FROM votes v JOIN dilemmas d ON d.id=v.d WHERE v.voter=? AND d.hidden=0 AND d.outcome IS NOT NULL ORDER BY COALESCE(d.outat,0) DESC LIMIT 60').bind(sid),
+      env.DB.prepare('SELECT COUNT(*) n FROM votes v JOIN dilemmas d ON d.id=v.d WHERE v.voter=? AND d.hidden=0 AND d.outcome IS NULL').bind(sid),
+    ]);
+    return J({ items: r.results.map(d => ({ ...base(d, sid), va: d.va, vb: d.vb, outcome: d.outcome, note: d.note || '', side: d.my })), waiting: w.results[0].n });
+  }
   if (p[0] === 'following' && !post) {
     const r = await env.DB.prepare('SELECT d.* FROM boats b JOIN dilemmas d ON d.id=b.d WHERE b.voter=? AND d.hidden=0 ORDER BY (d.outcome IS NOT NULL) DESC, b.at DESC LIMIT 30').bind(sid).all();
     return J({ items: r.results.map(d => ({ ...base(d, sid), va: d.va, vb: d.vb, outcome: d.outcome, note: d.note })) });
@@ -145,19 +184,20 @@ async function api(req, env, url, sid, who, country) {
   if (!p[1]) { // create
     if (!post) return fail('notfound', 'Not found.', 404);
     const q = clean(body.q, 110), ctx = clean(body.ctx, 600);
-    const a = clean(body.a, 12).toUpperCase() || "DON'T", b = clean(body.b, 12).toUpperCase() || 'DO IT';
+    const a = clean(body.a, 14) || 'Do it', b = clean(body.b, 14) || "Don't";
     const hours = [1, 24, 72].includes(+body.hours) ? +body.hours : 24;
-    if (q.length < 8) return fail('text', 'Write the dilemma first. One line is enough.');
-    if (a === b) return fail('text', 'The two sides need different names.');
+    if (q.length < 8) return fail('text', 'Write your question first.');
+    if (a.toLowerCase() === b.toLowerCase()) return fail('text', 'The two answers need to be different.');
     const all = `${q} ${ctx} ${a} ${b}`;
     if (CRISIS.test(all)) return fail('care', 'This sounds heavier than a vote can hold.', 422);
+    if (CRUEL.test(all)) return fail('text', 'We can\'t publish that.');
     if (CONTACT.test(all)) return fail('text', 'No links, handles or phone numbers. Keep real names out of it too.');
     if (await limited(env, 'post', who)) return fail('rate', 'That is a lot of dilemmas for one hour. Try again later.', 429);
     const id = newId();
     const pl = places(req), mode = ['city', 'region', 'country'].includes(body.where) ? body.where : 'none';
     const place = mode === 'none' ? '' : (pl[mode] || (mode === 'city' ? pl.region : '') || pl.country || '');
-    await env.DB.prepare('INSERT INTO dilemmas(id,owner,q,ctx,a,b,created,ends,country,iph,place) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(id, sid, q, ctx, a, b, now, now + hours * HOUR, country, who, place).run();
+    await env.DB.prepare('INSERT INTO dilemmas(id,owner,q,ctx,a,b,created,ends,country,iph,place,calm) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(id, sid, q, ctx, a, b, now, now + hours * HOUR, country, who, place, body.calm ? 1 : 0).run();
     cache.feed = null;
     return J(await full(env, await getD(env, id), sid, country));
   }
@@ -195,11 +235,12 @@ async function api(req, env, url, sid, who, country) {
     if (!v) return fail('vote', 'Vote first, then say why.');
     const text = clean(body.text, 90);
     if (text.length < 3) return fail('text', 'Say a little more.');
+    if (CRUEL.test(text)) return fail('text', 'We can\'t publish that.');
     if (CONTACT.test(text)) return fail('text', 'No links, handles or phone numbers.');
     if (await limited(env, 'reply', who)) return fail('rate', 'Slow down a little.', 429);
     const r = await env.DB.prepare('INSERT OR IGNORE INTO replies(d,voter,side,been,text,at) VALUES(?,?,?,?,?,?)').bind(d.id, sid, v.side, v.been, text, now).run();
     if (!r.meta.changes) return fail('once', 'One line each. You already said yours.');
-    return J({ ok: true, reply: { text, side: v.side, been: !!v.been, me: true } });
+    return J({ ok: true, reply: { id: r.meta.last_row_id, text, side: v.side, been: !!v.been, me: true } });
   }
   if (p[2] === 'outcome') {
     if (d.owner !== sid) return fail('own', 'Only the poster can say what they did.', 403);
@@ -207,8 +248,9 @@ async function api(req, env, url, sid, who, country) {
     const note = clean(body.note, 120);
     if (!side && !d.outcome) return fail('text', 'Pick what you did.');
     if (note && CRISIS.test(note)) return fail('care', 'This sounds heavier than a vote can hold.', 422);
+    if (note && CRUEL.test(note)) return fail('text', 'We can\'t publish that.');
     if (note && CONTACT.test(note)) return fail('text', 'No links, handles or phone numbers.');
-    await env.DB.prepare("UPDATE dilemmas SET outcome=COALESCE(outcome,?), note=CASE WHEN ?<>'' THEN ? ELSE note END WHERE id=?").bind(side, note, note, d.id).run();
+    await env.DB.prepare("UPDATE dilemmas SET outcome=COALESCE(outcome,?), note=CASE WHEN ?<>'' THEN ? ELSE note END, outat=COALESCE(outat,?) WHERE id=?").bind(side, note, note, now, d.id).run();
     return J(await full(env, await getD(env, d.id), sid, country));
   }
   if (p[2] === 'boat') {
@@ -229,6 +271,21 @@ async function api(req, env, url, sid, who, country) {
     await env.DB.prepare('UPDATE dilemmas SET claim=? WHERE id=?').bind(token, d.id).run();
     return J({ url: `${url.origin}/claim/${token}` });
   }
+  if (p[2] === 'look') {
+    if (d.owner !== sid) return fail('own', 'Only the writer can change this.', 403);
+    if (!goodLook(body.look)) return fail('text', 'Pick one of ours.');
+    await env.DB.prepare('UPDATE dilemmas SET look=? WHERE id=?').bind(body.look, d.id).run();
+    cache.feed = null;
+    return J({ ok: true, look: body.look });
+  }
+  if (p[2] === 'flag') { // report one reply
+    if (await limited(env, 'report', who)) return fail('rate', 'Slow down a little.', 429);
+    const line = await env.DB.prepare('SELECT id FROM replies WHERE id=? AND d=?').bind(+body.r || 0, d.id).first();
+    if (!line) return fail('gone', 'That one is gone.', 404);
+    const r = await env.DB.prepare('INSERT OR IGNORE INTO flags(r,voter) VALUES(?,?)').bind(line.id, who).run();
+    if (r.meta.changes) await env.DB.prepare('UPDATE replies SET flags=flags+1, hidden=CASE WHEN flags+1>=? THEN 1 ELSE hidden END WHERE id=?').bind(HIDE_LINE_AT, line.id).run();
+    return J({ ok: true });
+  }
   if (p[2] === 'report') {
     if (await limited(env, 'report', who)) return fail('rate', 'Slow down a little.', 429);
     const r = await env.DB.prepare('INSERT OR IGNORE INTO reports(d,voter) VALUES(?,?)').bind(d.id, who).run(); // one report per network, not per cookie
@@ -245,7 +302,13 @@ async function admin(req, env, p, body) {
   if (got.length !== key.length || (await sha(got)) !== (await sha(key))) return fail('auth', 'Wrong key.', 401);
   if (p[1] === 'list') {
     const r = await env.DB.prepare('SELECT id,q,ctx,a,b,va,vb,reports,hidden,created,country FROM dilemmas ORDER BY hidden DESC, reports DESC, created DESC LIMIT 200').all();
-    return J({ items: r.results });
+    const l = await env.DB.prepare('SELECT r.id,r.text,r.flags,r.hidden,r.at,d.q FROM replies r JOIN dilemmas d ON d.id=r.d ORDER BY r.flags DESC, r.id DESC LIMIT 200').all();
+    return J({ items: r.results, lines: l.results });
+  }
+  if (p[1] === 'line' && req.method === 'POST') {
+    if (body.keep) await env.DB.prepare('UPDATE replies SET hidden=0, flags=-100000 WHERE id=?').bind(+body.id).run();
+    else await env.DB.prepare('UPDATE replies SET hidden=? WHERE id=?').bind(body.hidden ? 1 : 0, +body.id).run();
+    return J({ ok: true });
   }
   if (p[1] === 'set' && req.method === 'POST') {
     // hidden: 1 takes a post down. keep: true puts it back and makes it immune to further reports.
@@ -257,15 +320,15 @@ async function admin(req, env, p, body) {
 }
 
 async function page(env, url, id) {
-  let title = 'Should I?', desc = 'Post the thing you can\'t decide. Strangers vote. No account needed.';
+  let title = 'Should I?', desc = 'Five people can\'t decide. Nudge each one to an answer, then see where everyone else pulls them.';
   if (id) {
     const d = await getD(env, id);
-    if (d) { title = d.q; desc = `${d.a} or ${d.b}? ${d.va + d.vb} verdicts so far. Cast yours.`; }
+    if (d) { title = d.q; desc = `${d.a} or ${d.b}? ${nameOf(d.id)} can't decide. Which way would you nudge them?`; }
   }
   const og = [
     `<meta name="description" content="${esc(desc)}">`,
     `<meta property="og:title" content="${esc(title)}">`, `<meta property="og:description" content="${esc(desc)}">`,
-    `<meta property="og:image" content="${esc(url.origin)}/og.png">`, `<meta property="og:url" content="${esc(url.origin + url.pathname)}">`,
+    `<meta property="og:image" content="${esc(url.origin)}/og.png?v=3">`, `<meta property="og:url" content="${esc(url.origin + url.pathname)}">`,
     '<meta property="og:type" content="website">', '<meta property="og:site_name" content="Should I?">',
     '<meta name="twitter:card" content="summary_large_image">',
   ].join('\n');
