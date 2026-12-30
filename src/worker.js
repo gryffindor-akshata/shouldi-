@@ -16,7 +16,7 @@ const SCHEMA = [
 ];
 SCHEMA.push("CREATE TABLE IF NOT EXISTS boats( d TEXT NOT NULL, voter TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(d, voter))", "CREATE INDEX IF NOT EXISTS boats_voter ON boats(voter)");
 // Columns added after the first release. Added only if missing, so an older database upgrades itself.
-const COLUMNS = { note: 'TEXT', claim: 'TEXT', boats: 'INTEGER NOT NULL DEFAULT 0' };
+const COLUMNS = { note: 'TEXT', claim: 'TEXT', boats: 'INTEGER NOT NULL DEFAULT 0', place: 'TEXT' };
 let ready = null;
 async function setup(env) {
   await env.DB.batch(SCHEMA.map(q => env.DB.prepare(q)));
@@ -55,8 +55,16 @@ async function limited(env, kind, who) {
   if (Math.random() < 0.01) await env.DB.prepare('DELETE FROM hits WHERE exp<?').bind(now).run();
   return r.n > max;
 }
+// The poster's rough area, from the network connection (never GPS). Three levels of detail; the poster picks one or none.
+function places(req) {
+  const cf = req.cf || {}, cc = clean(cf.country, 2).toUpperCase();
+  if (!cc || cc === 'XX' || cc === 'T1') return { city: '', region: '', country: '' };
+  let cn = cc; try { cn = new Intl.DisplayNames(['en'], { type: 'region' }).of(cc) || cc; } catch (e) {}
+  const city = clean(cf.city, 60), region = clean(cf.region, 60);
+  return { city: city ? `${city}, ${region || cn}` : '', region: region ? `${region}, ${cn}` : '', country: cn };
+}
 const getD = (env, id) => env.DB.prepare('SELECT * FROM dilemmas WHERE id=? AND hidden=0').bind(id).first();
-const base = (d, sid) => ({ id: d.id, q: d.q, ctx: d.ctx, a: d.a, b: d.b, ends: d.ends, n: d.va + d.vb, decided: !!d.outcome, mine: d.owner === sid });
+const base = (d, sid) => ({ id: d.id, q: d.q, ctx: d.ctx, a: d.a, b: d.b, place: d.place || '', ends: d.ends, n: d.va + d.vb, decided: !!d.outcome, mine: d.owner === sid });
 
 // The split, replies and outcome are only sent to people who have voted, or to the poster.
 async function full(env, d, sid, country) {
@@ -92,6 +100,7 @@ async function api(req, env, url, sid, who, country) {
 
   if (p[0] === 'admin') return admin(req, env, p, body);
 
+  if (p[0] === 'where' && !post) return J(places(req));
   if (p[0] === 'stats' && !post) {
     if (!cache.stats || now - cache.statsAt > 60000) {
       const r = await env.DB.prepare('SELECT COALESCE(SUM(va+vb),0) v, COUNT(*) d FROM dilemmas WHERE hidden=0').first();
@@ -145,8 +154,10 @@ async function api(req, env, url, sid, who, country) {
     if (CONTACT.test(all)) return fail('text', 'No links, handles or phone numbers. Keep real names out of it too.');
     if (await limited(env, 'post', who)) return fail('rate', 'That is a lot of dilemmas for one hour. Try again later.', 429);
     const id = newId();
-    await env.DB.prepare('INSERT INTO dilemmas(id,owner,q,ctx,a,b,created,ends,country,iph) VALUES(?,?,?,?,?,?,?,?,?,?)')
-      .bind(id, sid, q, ctx, a, b, now, now + hours * HOUR, country, who).run();
+    const pl = places(req), mode = ['city', 'region', 'country'].includes(body.where) ? body.where : 'none';
+    const place = mode === 'none' ? '' : (pl[mode] || (mode === 'city' ? pl.region : '') || pl.country || '');
+    await env.DB.prepare('INSERT INTO dilemmas(id,owner,q,ctx,a,b,created,ends,country,iph,place) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(id, sid, q, ctx, a, b, now, now + hours * HOUR, country, who, place).run();
     cache.feed = null;
     return J(await full(env, await getD(env, id), sid, country));
   }

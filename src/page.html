@@ -100,6 +100,7 @@ button{cursor:pointer}
 .out b{color:var(--sun)}
 .out q{display:block;margin-top:6px;font-weight:600}
 .boats{margin:0;font-weight:800;font-size:14px}
+.place{margin:-4px 0 0;font-size:13px;font-weight:800;color:var(--mute)}
 .movelink{margin:0;font-size:13px;font-weight:600;background:var(--soft);border-radius:10px;padding:8px 10px;word-break:break-all;user-select:text;-webkit-user-select:text}
 .steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px;text-align:left;font-size:17px;font-weight:600}
 .steps b{font:400 22px/1 var(--display);margin-right:8px}
@@ -172,6 +173,13 @@ button{cursor:pointer}
         <label><input type="radio" name="dl" id="dl-24" value="24" checked><span>24 hours</span></label>
         <label><input type="radio" name="dl" id="dl-72" value="72"><span>3 days</span></label>
       </div></div>
+    <div id="p-where" hidden><label>Show where I'm posting from</label>
+      <div class="dl">
+        <label id="wl-city"><input type="radio" name="wh" id="wh-city" value="city"><span id="ws-city">City</span></label>
+        <label id="wl-region"><input type="radio" name="wh" id="wh-region" value="region" checked><span id="ws-region">Region</span></label>
+        <label id="wl-country"><input type="radio" name="wh" id="wh-country" value="country"><span id="ws-country">Country</span></label>
+        <label><input type="radio" name="wh" id="wh-none" value="none"><span>Hide it</span></label>
+      </div></div>
     <p class="err" id="p-err" role="alert"></p>
     <div class="acts">
       <button class="big" type="button" data-close style="background:var(--card);flex:.6">Cancel</button>
@@ -207,7 +215,7 @@ button{cursor:pointer}
       <li>No real names, links, handles or phone numbers. Talk about your side of it.</li>
       <li>Replies are one line, typed by a person. No pasting.</li>
       <li>Report anything that targets someone. Reported posts come down.</li>
-      <li>No account. We keep a random id in a cookie so you get one vote, your country for the split, and a scrambled network address to stop spam. Nothing else.</li>
+      <li>No account. We keep a random id in a cookie so you get one vote, your country for the split, and a scrambled network address to stop spam. If you post, you choose whether to show your city, your region, your country or nothing; the place comes from your network, not GPS, and can be off.</li>
     </ul>
     <div class="acts"><button class="big next" type="button" data-close>Got it</button></div>
   </div>
@@ -318,9 +326,10 @@ async function picture(d){
   // question card
   let size=72,lines;c.font=size+'px '+DISP;lines=wrap(c,d.q,W-240,7);
   while(lines.length>5&&size>48){size-=8;c.font=size+'px '+DISP;lines=wrap(c,d.q,W-240,7)}
-  const qh=lines.length*size*1.12+90;
+  const qh=lines.length*size*1.12+90+(d.place?54:0);
   box(c,80,214,W-160,qh,44,ink);box(c,80,200,W-160,qh,44,'#FFFBF2',1);
   c.fillStyle=ink;lines.forEach((l,i)=>c.fillText(l,125,245+i*size*1.12));
+  if(d.place){c.font='800 32px '+BODY;c.fillStyle='#6B5A80';c.fillText('Posted from '+d.place,125,245+lines.length*size*1.12+8);c.fillStyle=ink}
   let y=200+qh+70;
   const t=d.va+d.vb,top=d.va>=d.vb?'a':'b',pct=t?Math.round((top==='a'?d.va:d.vb)/t*100):0;
   if(t){
@@ -371,6 +380,7 @@ function ask(d){
   const sd=el('div','stamp dont',d.a),su=el('div','stamp do',d.b);
   card.append(meta,el('h1','q',d.q));
   if(d.ctx)card.append(el('p','ctx',d.ctx));
+  if(d.place)card.append(el('p','place','Posted from '+d.place));
   card.append(el('p','hint','Swipe the card, or tap a side'),sd,su);
   deck.append(card);
   const bl=el('button','big dont','← '+d.a),br=el('button','big do',d.b+' →');bl.type=br.type='button';
@@ -408,6 +418,7 @@ function result(d){
   const[deck,acts]=stage(),card=el('article','card in'),t=d.va+d.vb,mine=d.my&&d.my.side;
   const meta=el('div','meta');meta.append(el('span','tag',d.mine?'Your dilemma':fmt(t)+(t===1?' verdict':' verdicts')));const ck=el('span','clock');meta.append(ck);clock(d,ck,!!d.outcome);
   card.append(meta,el('p','ctx',d.q));
+  if(d.place)card.append(el('p','place','Posted from '+d.place));
   const top=d.va>=d.vb?'a':'b',pct=t?Math.round((top==='a'?d.va:d.vb)/t*100):0;
   if(!t){
     card.append(el('h1','head','It\'s live. No verdicts yet.'),el('p','sub','Send it to the group chat. The clock is already running.'));
@@ -473,7 +484,16 @@ function finished(){
 const sheets=['sheet','mineSheet','rulesSheet','shareSheet'];
 const closeAll=()=>sheets.forEach(s=>$(s).hidden=true);
 sheets.forEach(s=>$(s).addEventListener('click',e=>{if(e.target===$(s)||e.target.dataset.close!=null)closeAll()}));
-function openPost(){closeAll();$('sheet').hidden=false;$('p-err').textContent='';$('p-q').focus()}
+// Fills the location choices with what each one would show, e.g. "Houston, Texas" / "Texas, United States".
+async function whereOptions(){
+  try{const w=await api('/where');let any=false;
+    ['city','region','country'].forEach(k=>{$('wl-'+k).hidden=!w[k];if(w[k]){$('ws-'+k).textContent=w[k];any=true}});
+    $('p-where').hidden=!any;
+    const cur=document.querySelector('input[name=wh]:checked');
+    if(cur&&cur.value!=='none'&&!w[cur.value])$(w.region?'wh-region':w.country?'wh-country':'wh-none').checked=true;
+  }catch(e){$('p-where').hidden=true}
+}
+function openPost(){closeAll();$('sheet').hidden=false;$('p-err').textContent='';$('p-q').focus();whereOptions()}
 $('openPost').onclick=openPost;
 $('rulesBtn').onclick=()=>{closeAll();$('rulesSheet').hidden=false};
 $('mineBtn').onclick=async()=>{
@@ -496,7 +516,8 @@ $('postForm').addEventListener('submit',async e=>{
   const hours=+(document.querySelector('input[name=dl]:checked')||{value:24}).value;
   busy=true;$('p-go').textContent='Posting…';
   try{
-    const d=await api('/d',{q,ctx:$('p-ctx').value,a:$('p-a').value,b:$('p-b').value,hours});
+    const wh=$('p-where').hidden?'none':(document.querySelector('input[name=wh]:checked')||{value:'none'}).value;
+    const d=await api('/d',{q,ctx:$('p-ctx').value,a:$('p-a').value,b:$('p-b').value,hours,where:wh});
     $('postForm').reset();closeAll();result(d);gain(20);burst('#FFD23F');beep(523,.1,'triangle');setTimeout(()=>beep(784,.18,'triangle'),110);
   }catch(x){
     if(x.code==='care'){err.textContent='This sounds heavier than a vote can hold. Please talk to someone who can help: ';const a=el('a','','findahelpline.com');a.href='https://findahelpline.com';a.target='_blank';a.rel='noopener';err.append(a)}

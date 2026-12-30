@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS dilemmas(
   outcome TEXT, va INTEGER NOT NULL DEFAULT 0, vb INTEGER NOT NULL DEFAULT 0,
   ba INTEGER NOT NULL DEFAULT 0, bb INTEGER NOT NULL DEFAULT 0,
   reports INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0,
-  country TEXT, iph TEXT, note TEXT, claim TEXT, boats INTEGER NOT NULL DEFAULT 0);
+  country TEXT, iph TEXT, note TEXT, claim TEXT, boats INTEGER NOT NULL DEFAULT 0, place TEXT);
 CREATE INDEX IF NOT EXISTS dilemmas_owner ON dilemmas(owner);
 CREATE INDEX IF NOT EXISTS dilemmas_created ON dilemmas(hidden, created);
 CREATE TABLE IF NOT EXISTS votes(
