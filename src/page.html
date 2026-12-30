@@ -398,15 +398,21 @@ async function yours(){
 }
 async function own(id,given){
   let d=given;try{d=d||norm(await api('/d/'+id))}catch(e){return toast(e.message)}
-  const q=d.calm;show('mine1',q?CALM:BG[1],q);const st=$('stage'),ft=$('foot'),C=cr(parse(d.look),'torn'),B={a:btn('a',d.a),b:btn('b',d.b)},t=tot(d),win=d.va>=d.vb?'a':'b';
-  st.className='stage'+(q?' calm':'');$('signs').append(B.a,B.b);st.append(C);C.style.cursor='default';
-  if(t){signs(d,B);crowdIn(st,d);setTimeout(()=>{vars(C,{x:(d.vb-d.va)/t*(st.clientWidth/2-C.offsetWidth/2)*.8+'px'});face(C,q?'soft':'glad')},350)}else B.a.disabled=B.b.disabled=true;
+  const q=d.calm,move=['Move to another phone',async()=>{try{const r=await api('/d/'+d.id+'/transfer',{});if(navigator.share)navigator.share({text:'Open this on the phone that should keep the letter. It works once.',url:r.url}).catch(()=>{});else sheet('Move this letter',[el('p','','Open this link on the other phone. It works once.'),el('p','linkbox',r.url)])}catch(e){toast(e.message)}}];
+  if(d.outcome&&!tot(d)){
+    const v=show('end',q?CALM:BG[1],q),b=el('article','back'),e=el('div','end'),row=el('div','row2');v.append(el('div','recap',d.q));
+    b.append(el('h1','','You went with "'+lab(d,d.outcome)+'".'));if(d.note)b.append(el('p','',d.note));
+    e.append(cr(parse(d.look),q?'soft':'glad'),el('p','','You decided before anyone voted. New readers can still vote, and then they\'ll see what you did.'));
+    row.append(d.note?btn('pill','Back',yours):btn('pill','How did it go?',()=>decide(d)));row.append(btn('pill go','Ask another',ask));v.append(b,e,row);return nav(move)}
+  show('mine1',q?CALM:BG[1],q);const st=$('stage'),ft=$('foot'),C=cr(parse(d.look),'torn'),B={a:btn('a',d.a),b:btn('b',d.b)},t=tot(d),win=d.va>=d.vb?'a':'b';
+  st.className='stage'+(q?' calm':'');if(t)$('signs').append(B.a,B.b);st.append(C);C.style.cursor='default';
+  if(t){signs(d,B);crowdIn(st,d);setTimeout(()=>{vars(C,{x:(d.vb-d.va)/t*(st.clientWidth/2-C.offsetWidth/2)*.8+'px'});face(C,q?'soft':'glad')},350)}
   const box=el('div','verdict');box.append(el('div','recap',d.q+(t?' · '+fmt(t)+(t===1?' vote':' votes'):'')),el('h2','',d.outcome?'You went with "'+lab(d,d.outcome)+'".':!t?'No votes yet.':d.va===d.vb?'Split down the middle.':share(d,win)+'% say "'+lab(d,win)+'".'));st.append(box);
   if(d.outcome&&d.note)box.append(el('p','mynote',d.note));
-  if(t)chat(box,st,C,d,{quiet:true}).say();else box.append(el('p','','Send it to a friend. The first votes usually come from people you know.'.replace('The first votes usually come from people you know.','Every vote pulls you one way or the other.')));
-  nav(['Move to another phone',async()=>{try{const r=await api('/d/'+d.id+'/transfer',{});if(navigator.share)navigator.share({text:'Open this on the phone that should keep the letter. It works once.',url:r.url}).catch(()=>{});else sheet('Move this letter',[el('p','','Open this link on the other phone. It works once.'),el('p','linkbox',r.url)])}catch(e){toast(e.message)}}]);
-  const keep=$('nav').lastChild;const n0=nav;ft.append(btn('pill','Back',yours),btn('pill','Share',()=>shareSheet(d)));
-  if(!d.outcome||!d.note)ft.append(btn('pill go',d.outcome?'How did it go?':'I\'ve decided',()=>decide(d)));
+  if(t)chat(box,st,C,d,{quiet:true}).say();else box.append(el('p','','Readers are choosing between "'+d.a+'" and "'+d.b+'". You\'ll see the split here as they vote.'));
+  nav(move);
+  const keep=$('nav').lastChild;const n0=nav;if(t)ft.append(btn('pill','Back',yours));const sh=btn(t?'pill':'pill go',t?'Share':'Send to a friend',()=>shareSheet(d));if(t)ft.append(sh);
+  if(!d.outcome||!d.note)ft.append(btn(t?'pill go':'pill',d.outcome?'How did it go?':'I\'ve decided',()=>decide(d)));if(!t)ft.append(sh);
   if(!$('nav').contains(keep))$('nav').append(keep);
 }
 function decide(d){
@@ -417,7 +423,7 @@ function decide(d){
   const er=el('p','err');er.setAttribute('role','alert');const r=el('div','row2');
   const go=btn('pill go','Tell them',async()=>{if(!side){er.textContent='Pick what you did first.';return}if(d.outcome&&i.value.trim().length<3){er.textContent='Write a line first.';return}go.disabled=true;
     try{const x=norm(await api('/d/'+d.id+'/outcome',{side,note:i.value.trim()}));if(!d.calm)beep(330,880,.3,'triangle');own(x.id,x)}catch(e){problem(er,e);go.disabled=false}});
-  r.append(btn('pill','Back',()=>own(d.id)),go);v.append(f,el('p','note','Everyone who voted gets to see this. You can\'t change it later.'),er,r);
+  r.append(btn('pill','Back',()=>own(d.id)),go);v.append(f,el('p','note',(!d.outcome&&!tot(d)?'Nobody has voted yet, so you may want to wait. ':'Everyone who votes gets to see this. ')+'You can\'t change it later.'),er,r);
 }
 function problem(er,e){er.textContent=e.code==='care'?'This sounds heavier than a vote can hold. Please talk to someone who can help: ':e.message;if(e.code==='care'){const a=el('a','','findahelpline.com');a.href='https://findahelpline.com';a.target='_blank';a.rel='noopener';er.append(a)}er.scrollIntoView({block:'nearest'})}
 
