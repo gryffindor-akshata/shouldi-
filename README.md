@@ -42,6 +42,8 @@ npm run dev
 - At most 8 votes on one dilemma from one network per day, 5 posts an hour, 30 replies an hour.
 - No links, handles, emails or phone numbers in posts or replies.
 - Posts that read like a crisis are not published; the poster is pointed to findahelpline.com.
+- Page views never write to the database; the feed and the verdict counter are cached in memory for 30 to 60 seconds.
+- A poster can move a post to another phone with a private one-time link.
 - A post hides itself after 5 reports from different networks. `/admin` can take down, restore, or mark a post as "keep".
 
 ## Changing things

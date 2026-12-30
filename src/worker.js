@@ -14,11 +14,22 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS reports(d TEXT NOT NULL, voter TEXT NOT NULL, PRIMARY KEY(d, voter))",
   "CREATE TABLE IF NOT EXISTS hits(k TEXT PRIMARY KEY, n INTEGER NOT NULL, exp INTEGER NOT NULL)"
 ];
+SCHEMA.push("CREATE TABLE IF NOT EXISTS boats( d TEXT NOT NULL, voter TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(d, voter))", "CREATE INDEX IF NOT EXISTS boats_voter ON boats(voter)");
+// Columns added after the first release. Added only if missing, so an older database upgrades itself.
+const COLUMNS = { note: 'TEXT', claim: 'TEXT', boats: 'INTEGER NOT NULL DEFAULT 0' };
 let ready = null;
-const init = env => (ready ||= env.DB.batch(SCHEMA.map(q => env.DB.prepare(q))).catch(e => { ready = null; throw e; }));
+async function setup(env) {
+  await env.DB.batch(SCHEMA.map(q => env.DB.prepare(q)));
+  const have = new Set((await env.DB.prepare('PRAGMA table_info(dilemmas)').all()).results.map(c => c.name));
+  for (const [name, type] of Object.entries(COLUMNS)) if (!have.has(name)) await env.DB.prepare(`ALTER TABLE dilemmas ADD COLUMN ${name} ${type}`).run();
+}
+const init = env => (ready ||= setup(env).catch(e => { ready = null; throw e; }));
+// Short-lived memory caches, so a page view costs no database writes and very few reads.
+const cache = { stats: null, statsAt: 0, feed: null, feedAt: 0 };
 
 const HOUR = 36e5;
-const LIMITS = { post: [5, 3600], reply: [30, 3600], vote: [900, 3600], report: [20, 3600], read: [1200, 600], pervote: [8, 86400] };
+const LIMITS = { post: [5, 3600], reply: [30, 3600], report: [20, 3600], pervote: [8, 86400] };
+// Only actions that write are limited. Page views are never counted in the database.
 // pervote: at most 8 votes on one dilemma from one network per day, so a shared wifi can vote but a script can't stuff a poll.
 const AUTO_HIDE_AT = 5; // reports from different people before a post hides itself
 
@@ -53,13 +64,15 @@ async function full(env, d, sid, country) {
   const o = base(d, sid);
   o.voted = !!v;
   if (!v && !o.mine) return o;
-  Object.assign(o, { va: d.va, vb: d.vb, ba: d.ba, bb: d.bb, outcome: d.outcome, my: v ? { side: v.side, been: !!v.been } : null });
-  const [reps, ctys, home, mine] = await env.DB.batch([
+  Object.assign(o, { va: d.va, vb: d.vb, ba: d.ba, bb: d.bb, outcome: d.outcome, note: d.note || '', boats: d.boats || 0, my: v ? { side: v.side, been: !!v.been } : null });
+  const [reps, ctys, home, mine, boat] = await env.DB.batch([
     env.DB.prepare('SELECT voter,side,been,text FROM replies WHERE d=? AND hidden=0 ORDER BY id DESC LIMIT 40').bind(d.id),
     env.DB.prepare("SELECT country c, SUM(side='a') a, SUM(side='b') b FROM votes WHERE d=? GROUP BY country ORDER BY COUNT(*) DESC LIMIT 4").bind(d.id),
     env.DB.prepare("SELECT SUM(side='a') a, SUM(side='b') b FROM votes WHERE d=? AND country=?").bind(d.id, country),
     env.DB.prepare('SELECT 1 x FROM replies WHERE d=? AND voter=?').bind(d.id, sid),
+    env.DB.prepare('SELECT 1 x FROM boats WHERE d=? AND voter=?').bind(d.id, sid),
   ]);
+  o.inboat = boat.results.length > 0;
   o.replies = reps.results.map(r => ({ text: r.text, side: r.side, been: !!r.been, me: r.voter === sid }));
   o.replied = mine.results.length > 0;
   o.countries = ctys.results.filter(c => c.c && c.c !== 'XX' && c.c !== 'T1');
@@ -78,18 +91,41 @@ async function api(req, env, url, sid, who, country) {
   const now = Date.now();
 
   if (p[0] === 'admin') return admin(req, env, p, body);
-  if (!post && await limited(env, 'read', who)) return fail('rate', 'Slow down a little.', 429);
 
   if (p[0] === 'stats' && !post) {
-    const r = await env.DB.prepare('SELECT COALESCE(SUM(va+vb),0) v, COUNT(*) d FROM dilemmas WHERE hidden=0').first();
-    return J({ verdicts: r.v, dilemmas: r.d });
+    if (!cache.stats || now - cache.statsAt > 60000) {
+      const r = await env.DB.prepare('SELECT COALESCE(SUM(va+vb),0) v, COUNT(*) d FROM dilemmas WHERE hidden=0').first();
+      cache.stats = { verdicts: r.v, dilemmas: r.d }; cache.statsAt = now;
+    }
+    return J(cache.stats);
   }
   if (p[0] === 'feed' && !post) {
-    // Fresh posts with some votes rise; everything decays with age. Posts you made or already judged are left out.
-    const r = await env.DB.prepare(
-      `SELECT * FROM dilemmas WHERE hidden=0 AND owner<>?1 AND id NOT IN (SELECT d FROM votes WHERE voter=?1)
-       ORDER BY (va+vb+4)*1.0/(((?2-created)/3600000.0)+2) DESC LIMIT 25`).bind(sid, now).all();
-    return J({ items: r.results.map(d => base(d, sid)) });
+    // Fresh posts with some votes rise; everything decays with age. The ranked list is shared for 30 seconds;
+    // each person's own posts and the ones they already judged are filtered out per request.
+    if (!cache.feed || now - cache.feedAt > 30000) {
+      const r = await env.DB.prepare(
+        `SELECT * FROM dilemmas WHERE hidden=0 ORDER BY (va+vb+4)*1.0/(((?1-created)/3600000.0)+2) DESC LIMIT 300`).bind(now).all();
+      cache.feed = r.results; cache.feedAt = now;
+    }
+    const done = new Set((await env.DB.prepare('SELECT d FROM votes WHERE voter=?').bind(sid).all()).results.map(x => x.d));
+    return J({ items: cache.feed.filter(d => d.owner !== sid && !done.has(d.id)).slice(0, 25).map(d => base(d, sid)) });
+  }
+  if (p[0] === 'following' && !post) {
+    const r = await env.DB.prepare('SELECT d.* FROM boats b JOIN dilemmas d ON d.id=b.d WHERE b.voter=? AND d.hidden=0 ORDER BY (d.outcome IS NOT NULL) DESC, b.at DESC LIMIT 30').bind(sid).all();
+    return J({ items: r.results.map(d => ({ ...base(d, sid), va: d.va, vb: d.vb, outcome: d.outcome, note: d.note })) });
+  }
+  if (p[0] === 'claim' && post) {
+    // Moves a post to whoever opens its private link. Done by the page, not by the link itself, so link previews can't use it up.
+    const t = String(body.token || '');
+    if (!/^[a-z0-9]{14}$/.test(t)) return fail('gone', 'That link is not valid.', 404);
+    const d = await env.DB.prepare('SELECT * FROM dilemmas WHERE claim=? AND hidden=0').bind(t).first();
+    if (!d) return fail('gone', 'That link was already used.', 404);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE dilemmas SET owner=?, claim=NULL WHERE id=?').bind(sid, d.id),
+      env.DB.prepare('DELETE FROM votes WHERE d=? AND voter=?').bind(d.id, sid),
+    ]);
+    cache.feed = null;
+    return J(await full(env, await getD(env, d.id), sid, country));
   }
   if (p[0] === 'mine' && !post) {
     const r = await env.DB.prepare('SELECT * FROM dilemmas WHERE owner=? AND hidden=0 ORDER BY created DESC LIMIT 30').bind(sid).all();
@@ -111,6 +147,7 @@ async function api(req, env, url, sid, who, country) {
     const id = newId();
     await env.DB.prepare('INSERT INTO dilemmas(id,owner,q,ctx,a,b,created,ends,country,iph) VALUES(?,?,?,?,?,?,?,?,?,?)')
       .bind(id, sid, q, ctx, a, b, now, now + hours * HOUR, country, who).run();
+    cache.feed = null;
     return J(await full(env, await getD(env, id), sid, country));
   }
 
@@ -123,7 +160,7 @@ async function api(req, env, url, sid, who, country) {
     const side = body.side === 'a' ? 'a' : body.side === 'b' ? 'b' : null;
     if (!side) return fail('text', 'Pick a side.');
     if (d.owner === sid) return fail('own', 'You can\'t vote on your own dilemma.');
-    if (await limited(env, 'vote', who) || await limited(env, 'pervote', d.id + who)) return fail('rate', 'Slow down a little.', 429);
+    if (await limited(env, 'pervote', d.id + who)) return fail('rate', 'Slow down a little.', 429);
     const r = await env.DB.prepare('INSERT OR IGNORE INTO votes(d,voter,side,country,at) VALUES(?,?,?,?,?)').bind(d.id, sid, side, country, now).run();
     if (r.meta.changes) await env.DB.prepare(`UPDATE dilemmas SET ${side === 'a' ? 'va=va+1' : 'vb=vb+1'} WHERE id=?`).bind(d.id).run();
     return J(await full(env, await getD(env, d.id), sid, country));
@@ -156,9 +193,30 @@ async function api(req, env, url, sid, who, country) {
   if (p[2] === 'outcome') {
     if (d.owner !== sid) return fail('own', 'Only the poster can say what they did.', 403);
     const side = body.side === 'a' ? 'a' : body.side === 'b' ? 'b' : null;
-    if (!side) return fail('text', 'Pick what you did.');
-    await env.DB.prepare('UPDATE dilemmas SET outcome=? WHERE id=? AND outcome IS NULL').bind(side, d.id).run();
+    const note = clean(body.note, 120);
+    if (!side && !d.outcome) return fail('text', 'Pick what you did.');
+    if (note && CRISIS.test(note)) return fail('care', 'This sounds heavier than a vote can hold.', 422);
+    if (note && CONTACT.test(note)) return fail('text', 'No links, handles or phone numbers.');
+    await env.DB.prepare("UPDATE dilemmas SET outcome=COALESCE(outcome,?), note=CASE WHEN ?<>'' THEN ? ELSE note END WHERE id=?").bind(side, note, note, d.id).run();
     return J(await full(env, await getD(env, d.id), sid, country));
+  }
+  if (p[2] === 'boat') {
+    if (!v) return fail('vote', 'Vote first.');
+    if (body.on) {
+      const r = await env.DB.prepare('INSERT OR IGNORE INTO boats(d,voter,at) VALUES(?,?,?)').bind(d.id, sid, now).run();
+      if (r.meta.changes) await env.DB.prepare('UPDATE dilemmas SET boats=boats+1 WHERE id=?').bind(d.id).run();
+    } else {
+      const r = await env.DB.prepare('DELETE FROM boats WHERE d=? AND voter=?').bind(d.id, sid).run();
+      if (r.meta.changes) await env.DB.prepare('UPDATE dilemmas SET boats=MAX(0,boats-1) WHERE id=?').bind(d.id).run();
+    }
+    const n = await env.DB.prepare('SELECT boats FROM dilemmas WHERE id=?').bind(d.id).first();
+    return J({ ok: true, on: !!body.on, boats: n.boats });
+  }
+  if (p[2] === 'transfer') {
+    if (d.owner !== sid) return fail('own', 'Only the poster can move this post.', 403);
+    const token = newId() + newId();
+    await env.DB.prepare('UPDATE dilemmas SET claim=? WHERE id=?').bind(token, d.id).run();
+    return J({ url: `${url.origin}/claim/${token}` });
   }
   if (p[2] === 'report') {
     if (await limited(env, 'report', who)) return fail('rate', 'Slow down a little.', 429);
@@ -220,7 +278,7 @@ async function handle(req, env) {
     res = await api(req, env, url, sid, who, country);
   } else {
     const dm = path.match(/^\/d\/([a-z0-9]{7})$/);
-    if (path !== '/' && !dm) return Response.redirect(url.origin + '/', 302);
+    if (path !== '/' && !dm && !/^\/claim\/[a-z0-9]{14}$/.test(path)) return Response.redirect(url.origin + '/', 302);
     res = await page(env, url, dm && dm[1]);
   }
   if (!m) {

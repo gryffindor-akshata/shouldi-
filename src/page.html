@@ -54,7 +54,7 @@ button{cursor:pointer}
   <button class="mini post" id="openPost" type="button">+ Post</button>
 </header>
 <div class="lvl"><span id="lvlName">Lurker</span><div class="track"><div class="fill" id="lvlFill"></div></div><span id="xp">0 XP</span></div>
-<p class="note"><span id="total">Should I?</span> · <button class="lk" id="mineBtn" type="button">Your posts</button> · <button class="lk" id="rulesBtn" type="button">Rules</button></p>
+<p class="note"><span id="total">Should I?</span> · <button class="lk" id="mineBtn" type="button">Yours</button> · <button class="lk" id="rulesBtn" type="button">Rules</button></p>
 
 <style>
 .deck{flex:1;min-height:0;position:relative;display:flex}
@@ -98,6 +98,14 @@ button{cursor:pointer}
 .lab{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:2px 0 -6px}
 .out{background:var(--ink);color:var(--card);border-radius:12px;padding:10px 12px;font-weight:800}
 .out b{color:var(--sun)}
+.out q{display:block;margin-top:6px;font-weight:600}
+.boats{margin:0;font-weight:800;font-size:14px}
+.steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px;text-align:left;font-size:17px;font-weight:600}
+.steps b{font:400 22px/1 var(--display);margin-right:8px}
+.say.own input{font-size:15px}
+#shareImg{width:100%;border:3px solid var(--ink);border-radius:14px;display:block}
+.hintline{margin:0;font-size:13px;font-weight:800;color:var(--mute);text-align:center}
+.minelist h3{margin:8px 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .chip{background:var(--card);border:3px solid var(--ink);border-radius:999px;padding:6px 12px;font-weight:800;font-size:13px;box-shadow:0 3px 0 var(--ink)}
 .chip:active{transform:translateY(3px);box-shadow:none}
@@ -173,9 +181,18 @@ button{cursor:pointer}
 
 <div class="sheet" id="mineSheet" hidden>
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="mt">
-    <h2 id="mt">Your posts</h2>
+    <h2 id="mt">Yours</h2>
     <ul class="minelist" id="mineList"></ul>
     <div class="acts"><button class="big" type="button" data-close style="background:var(--card)">Close</button></div>
+  </div>
+</div>
+<div class="sheet" id="shareSheet" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="st">
+    <h2 id="st">Share the verdict</h2>
+    <img id="shareImg" alt="Picture of this dilemma and its verdict">
+    <p class="hintline" id="shareHint"></p>
+    <div class="acts"><button class="big next" type="button" id="shareGo">Share picture</button><button class="big" type="button" id="shareCopy" style="background:var(--card)">Copy link</button></div>
+    <button class="lk" type="button" data-close style="align-self:center;font-size:14px">Close</button>
   </div>
 </div>
 <div class="sheet" id="rulesSheet" hidden>
@@ -185,6 +202,7 @@ button{cursor:pointer}
       <li>Post something you can't decide. Name the two sides. Pick a deadline.</li>
       <li>Strangers vote. You only see the split after you vote yourself.</li>
       <li>When you've decided, come back and say what you did.</li>
+      <li>In the same spot as someone? Tap Same boat to follow how it ends.</li>
       <li>No real names, links, handles or phone numbers. Talk about your side of it.</li>
       <li>Replies are one line, typed by a person. No pasting.</li>
       <li>Report anything that targets someone. Reported posts come down.</li>
@@ -198,7 +216,7 @@ button{cursor:pointer}
 <script>
 const LV=[[0,'Lurker'],[40,'Juror'],[100,'Loud friend'],[180,'Menace'],[300,'Oracle']];
 const KEY='shouldi.live.v1';
-let S={xp:0,streak:0,best:0,agree:0,n:0,sound:true};
+let S={xp:0,streak:0,best:0,agree:0,n:0,sound:true,intro:0};
 try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
 let queue=[],seen=new Set(),tick=null,ac=null,busy=false;
 const $=id=>document.getElementById(id);
@@ -206,6 +224,7 @@ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=nu
 const fmt=n=>Number(n||0).toLocaleString('en');
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const deep=(location.pathname.match(/^\/d\/([a-z0-9]{7})$/)||[])[1];
+const claim=(location.pathname.match(/^\/claim\/([a-z0-9]{14})$/)||[])[1];
 let regions=null;try{regions=new Intl.DisplayNames(['en'],{type:'region'})}catch(e){}
 const place=c=>{try{return regions?regions.of(c):c}catch(e){return c}};
 
@@ -275,14 +294,74 @@ async function next(){
   const d=queue.shift();
   d?ask(d):finished();
 }
-function share(d,btn,label){
-  const url=location.origin+'/d/'+d.id;
+function shareText(d){
   const t=d.va+d.vb,top=d.va>=d.vb?'a':'b',pct=t?Math.round((top==='a'?d.va:d.vb)/t*100):0;
-  const text=d.mine||!t?'"'+d.q+'" '+d.a+' or '+d.b+'? Cast your verdict.':'"'+d.q+'" '+pct+'% of '+fmt(t)+' strangers said '+(top==='a'?d.a:d.b)+'. What would you say?';
-  if(navigator.share){navigator.share({title:'Should I?',text,url}).catch(()=>{});return}
-  (navigator.clipboard?navigator.clipboard.writeText(text+' '+url):Promise.reject()).then(()=>{btn.textContent='Link copied'},()=>{btn.textContent=url});
-  setTimeout(()=>btn.textContent=label,2200);
+  return !t?'"'+d.q+'" '+d.a+' or '+d.b+'? Cast your verdict.':'"'+d.q+'" '+pct+'% of '+fmt(t)+' strangers said '+(top==='a'?d.a:d.b)+'. What would you say?';
 }
+function wrap(c,text,maxW,maxLines){
+  const words=String(text).split(' '),lines=[];let cur='';
+  for(const w of words){const t=cur?cur+' '+w:w;if(c.measureText(t).width<=maxW||!cur)cur=t;else{lines.push(cur);cur=w}}
+  if(cur)lines.push(cur);
+  if(lines.length>maxLines){lines.length=maxLines;lines[maxLines-1]=lines[maxLines-1].replace(/.{0,3}$/,'…')}
+  return lines;
+}
+function box(c,x,y,w,h,r,fill,ink){c.beginPath();c.roundRect(x,y,w,h,r);c.fillStyle=fill;c.fill();if(ink){c.lineWidth=8;c.strokeStyle='#24103F';c.stroke()}}
+// Draws the share picture: the dilemma, the split and, once decided, what the poster did.
+async function picture(d){
+  try{await Promise.all([document.fonts.load('64px "Bagel Fat One"'),document.fonts.load('800 40px Figtree')])}catch(e){}
+  const W=1080,H=1350,cv=document.createElement('canvas');cv.width=W;cv.height=H;const c=cv.getContext('2d');
+  const ink='#24103F',DISP='"Bagel Fat One","Arial Black",sans-serif',BODY='Figtree,system-ui,sans-serif';
+  c.fillStyle='#FF9CCB';c.fillRect(0,0,W,H);c.fillStyle='#FFB7DA';
+  for(let y=20;y<H;y+=44)for(let x=20;x<W;x+=44){c.beginPath();c.arc(x,y,5,0,7);c.fill()}
+  c.textBaseline='top';c.fillStyle='#FFD23F';c.font='84px '+DISP;c.fillText('should i?',84,74);c.fillStyle=ink;c.fillText('should i?',80,70);
+  // question card
+  let size=72,lines;c.font=size+'px '+DISP;lines=wrap(c,d.q,W-240,7);
+  while(lines.length>5&&size>48){size-=8;c.font=size+'px '+DISP;lines=wrap(c,d.q,W-240,7)}
+  const qh=lines.length*size*1.12+90;
+  box(c,80,214,W-160,qh,44,ink);box(c,80,200,W-160,qh,44,'#FFFBF2',1);
+  c.fillStyle=ink;lines.forEach((l,i)=>c.fillText(l,125,245+i*size*1.12));
+  let y=200+qh+70;
+  const t=d.va+d.vb,top=d.va>=d.vb?'a':'b',pct=t?Math.round((top==='a'?d.va:d.vb)/t*100):0;
+  if(t){
+    c.font='104px '+DISP;const head=d.va===d.vb?['Dead even.']:wrap(c,pct+'% said '+(top==='a'?d.a:d.b),W-160,2);
+    head.forEach((l,i)=>c.fillText(l,80,y+i*112));y+=head.length*112+30;
+    const pa=Math.max(22,Math.min(78,Math.round(d.va/t*100))),bw=W-160,aw=bw*pa/100;
+    box(c,80,y+12,bw,120,30,ink);
+    c.save();c.beginPath();c.roundRect(80,y,bw,120,30);c.clip();c.fillStyle='#FF4D5E';c.fillRect(80,y,aw,120);c.fillStyle='#12C48B';c.fillRect(80+aw,y,bw-aw,120);c.fillStyle=ink;c.fillRect(80+aw-4,y,8,120);c.restore();
+    c.lineWidth=8;c.strokeStyle=ink;c.beginPath();c.roundRect(80,y,bw,120,30);c.stroke();
+    c.font='800 34px '+BODY;c.fillStyle='#fff';c.fillText(Math.round(d.va/t*100)+'%',108,y+42);c.fillStyle=ink;c.textAlign='right';c.fillText(Math.round(d.vb/t*100)+'%',80+bw-28,y+42);c.textAlign='left';
+    c.font='800 30px '+BODY;c.fillStyle=ink;c.fillText(d.a,84,y+146);c.textAlign='right';c.fillText(d.b,80+bw-4,y+146);c.textAlign='left';
+    y+=215;
+    c.font='800 38px '+BODY;c.fillText(fmt(t)+(t===1?' verdict':' verdicts')+(d.boats?'  ·  '+fmt(d.boats)+' in the same boat':''),80,y);y+=80;
+  }else{
+    c.font='104px '+DISP;c.fillText('You decide.',80,y);y+=150;
+    [[80,'#FF4D5E',d.a,'#fff'],[W/2+15,'#12C48B',d.b,ink]].forEach(b=>{box(c,b[0],y+12,W/2-95,130,34,ink);box(c,b[0],y,W/2-95,130,34,b[1],1);c.fillStyle=b[3];c.font='52px '+DISP;c.textAlign='center';c.fillText(b[2],b[0]+(W/2-95)/2,y+42);c.textAlign='left'});
+    y+=200;
+  }
+  if(d.outcome){
+    box(c,80,y,W-160,d.note?190:110,30,ink);c.font='800 40px '+BODY;c.fillStyle='#FFFBF2';c.fillText('What they did:',115,y+32);
+    c.fillStyle='#FFD23F';c.fillText(d.outcome==='a'?d.a:d.b,115+c.measureText('What they did: ').width,y+32);
+    if(d.note){c.font='600 34px '+BODY;c.fillStyle='#FFFBF2';c.fillText(wrap(c,'“'+d.note+'”',W-230,1)[0],115,y+108)}
+  }
+  c.font='800 36px '+BODY;c.fillStyle=ink;c.fillText(location.host+'/d/'+d.id,80,H-110);
+  c.textAlign='right';c.fillText(t?'What would you say?':'Cast yours',W-80,H-110);c.textAlign='left';
+  return cv;
+}
+let shareBlob=null,shareD=null;
+async function openShare(d){
+  shareD=d;closeAll();$('shareSheet').hidden=false;$('shareHint').textContent='Making the picture…';shareBlob=null;
+  try{
+    const cv=await picture(d);$('shareImg').src=cv.toDataURL('image/png');
+    shareBlob=await new Promise(r=>cv.toBlob(r,'image/png'));
+    const f=shareBlob&&new File([shareBlob],'should-i.png',{type:'image/png'});
+    const can=f&&navigator.canShare&&navigator.canShare({files:[f]});
+    $('shareGo').hidden=!can;$('shareHint').textContent=can?'':'Press and hold the picture to save it, then post it with the link.';
+  }catch(e){$('shareHint').textContent='Couldn\'t make the picture. The link still works.';$('shareGo').hidden=true}
+}
+$('shareGo').onclick=()=>{const d=shareD;if(!d||!shareBlob)return;const f=new File([shareBlob],'should-i.png',{type:'image/png'});
+  navigator.share({files:[f],text:shareText(d)+' '+location.origin+'/d/'+d.id}).catch(()=>{})};
+$('shareCopy').onclick=()=>{const d=shareD;if(!d)return;const b=$('shareCopy'),u=location.origin+'/d/'+d.id;
+  (navigator.clipboard?navigator.clipboard.writeText(shareText(d)+' '+u):Promise.reject()).then(()=>{b.textContent='Copied'},()=>{$('shareHint').textContent=u});setTimeout(()=>b.textContent='Copy link',2000)};
 function ask(d){
   const[deck,acts]=stage(),card=el('article','card in');
   const meta=el('div','meta');meta.append(el('span','tag',fmt(d.n)+(d.n===1?' verdict':' verdicts')));
@@ -343,15 +422,26 @@ function result(d){
     if(cs.length>1){card.append(el('p','lab','By country'));const row=el('div','row');
       cs.forEach(c=>{const s=c.a>=c.b?'a':'b',p=Math.round((s==='a'?c.a:c.b)/(c.a+c.b)*100);row.append(el('span','ctry '+(s==='a'?'dont':'do'),place(c.c)+' '+p+'% '+(s==='a'?d.a:d.b)))});card.append(row)}
   }
-  if(d.outcome){const did=d.outcome==='a'?d.a:d.b,o=el('div','out');o.append(d.mine?'You said you did: ':'What they did: ');o.append(el('b','',did+'.'));if(t&&d.va!==d.vb)o.append(d.outcome===top?' With the crowd.':d.mine?' Against the crowd.':' They did it anyway.');card.append(o)}
+  if(t&&d.boats)card.append(el('p','boats',fmt(d.boats)+(d.boats===1?' person is':' people are')+' in the same boat'));
+  if(d.outcome){const did=d.outcome==='a'?d.a:d.b,o=el('div','out');o.append(d.mine?'You said you did: ':'What they did: ');o.append(el('b','',did+'.'));if(t&&d.va!==d.vb)o.append(d.outcome===top?' With the crowd.':d.mine?' Against the crowd.':' They did it anyway.');if(d.note)o.append(el('q','',d.note));card.append(o);
+    if(d.mine&&!d.note){const f=el('form','say own'),inp=el('input');inp.type='text';inp.id='note';inp.maxLength=120;inp.placeholder='Add one line on how it went';inp.setAttribute('aria-label','One line on how it went');inp.autocomplete='off';
+      const sb=el('button','chip','Add');sb.type='submit';f.append(inp,sb);f.onsubmit=async e=>{e.preventDefault();const note=inp.value.trim();if(note.length<3)return;sb.disabled=true;try{result(await api('/d/'+d.id+'/outcome',{note}))}catch(x){toast(x.message,1);sb.disabled=false}};card.append(f)}}
   else if(d.mine){
-    card.append(el('p','lab','Decided? Tell everyone what you did'));const row=el('div','row');
-    [['a',d.a],['b',d.b]].forEach(x=>{const b=el('button','chip','I did: '+x[1]);b.type='button';b.onclick=async()=>{b.disabled=true;try{const r=await api('/d/'+d.id+'/outcome',{side:x[0]});burst('#FFD23F');result(r)}catch(e){toast(e.message,1);b.disabled=false}};row.append(b)});card.append(row);
+    card.append(el('p','lab','Decided? Tell everyone what you did'));
+    const ni=el('input');ni.type='text';ni.id='note';ni.maxLength=120;ni.placeholder='One line on how it went (optional)';ni.setAttribute('aria-label','One line on how it went');ni.autocomplete='off';
+    const nf=el('div','say own');nf.append(ni);card.append(nf);const row=el('div','row');
+    [['a',d.a],['b',d.b]].forEach(x=>{const b=el('button','chip','I did: '+x[1]);b.type='button';b.onclick=async()=>{b.disabled=true;try{const r=await api('/d/'+d.id+'/outcome',{side:x[0],note:ni.value.trim()});burst('#FFD23F');result(r)}catch(e){toast(e.message,1);b.disabled=false}};row.append(b)});card.append(row);
   }
   const row=el('div','row');
   if(mine){const bt=el('button','chip','I\'ve been there');bt.type='button';bt.setAttribute('aria-pressed',!!d.my.been);
     bt.onclick=async()=>{const on=!d.my.been;bt.disabled=true;try{await api('/d/'+d.id+'/been',{on});d.my.been=on;bt.setAttribute('aria-pressed',on);if(on){gain(5);beep(660,.08,'triangle')}}catch(e){toast(e.message,1)}bt.disabled=false};row.append(bt)}
-  const lbl=d.mine?'Share to get verdicts':'Share result',sh=el('button','chip'+(d.mine?' sun':''),lbl);sh.type='button';sh.onclick=()=>share(d,sh,lbl);row.append(sh);card.append(row);
+  if(mine){const bo=el('button','chip','Same boat');bo.type='button';bo.setAttribute('aria-pressed',!!d.inboat);
+    bo.onclick=async()=>{const on=!d.inboat;bo.disabled=true;try{const r=await api('/d/'+d.id+'/boat',{on});d.inboat=on;d.boats=r.boats;bo.setAttribute('aria-pressed',on);if(on){gain(5);toast('Saved to Yours. Come back for what they did.',1)}}catch(e){toast(e.message,1)}bo.disabled=false};row.append(bo)}
+  const lbl=d.mine?'Share to get verdicts':'Share result',sh=el('button','chip'+(d.mine?' sun':''),lbl);sh.type='button';sh.onclick=()=>openShare(d);row.append(sh);
+  if(d.mine){const mv=el('button','chip','Move to another phone');mv.type='button';mv.onclick=async()=>{mv.disabled=true;try{const r=await api('/d/'+d.id+'/transfer',{});
+      if(navigator.share)navigator.share({title:'Your Should I? post',text:'Open this on the phone that should own the post. It works once.',url:r.url}).catch(()=>{});
+      else (navigator.clipboard?navigator.clipboard.writeText(r.url):Promise.reject()).then(()=>toast('Private link copied. It works once.',1),()=>toast(r.url,1))}catch(e){toast(e.message,1)}mv.disabled=false};row.append(mv)}
+  card.append(row);
   card.append(el('p','lab','One-liners'));
   const ul=el('ul','reps');
   const add=(r,first)=>{const li=el('li',r.side==='a'?'dont':'');li.append(el('small','',(r.me?'You · ':'')+(r.side==='a'?d.a:d.b)+(r.been?' · been there':'')),r.text);first?ul.prepend(li):ul.append(li)};
@@ -378,7 +468,7 @@ function finished(){
   again.onclick=next;post.onclick=openPost;acts.append(again,post);
 }
 /* sheets */
-const sheets=['sheet','mineSheet','rulesSheet'];
+const sheets=['sheet','mineSheet','rulesSheet','shareSheet'];
 const closeAll=()=>sheets.forEach(s=>$(s).hidden=true);
 sheets.forEach(s=>$(s).addEventListener('click',e=>{if(e.target===$(s)||e.target.dataset.close!=null)closeAll()}));
 function openPost(){closeAll();$('sheet').hidden=false;$('p-err').textContent='';$('p-q').focus()}
@@ -390,6 +480,10 @@ $('mineBtn').onclick=async()=>{
     if(!m.items.length)ul.append(el('li','empty','You haven\'t posted yet. They\'re kept on this device\'s browser, so use the same one to come back.'));
     m.items.forEach(d=>{const li=el('li'),b=el('button','minerow');b.type='button';b.append(el('b','',d.q),el('small','',fmt(d.va+d.vb)+(d.va+d.vb===1?' verdict · ':' verdicts · ')+(d.outcome?'decided':left(d)?left(d)+' left':'time\'s up, tell us what you did')));
       b.onclick=async()=>{closeAll();try{result(await api('/d/'+d.id))}catch(e){toast(e.message,1)}};li.append(b);ul.append(li)});
+    const f=await api('/following');
+    if(f.items.length){const h=el('li');h.append(el('h3','','Same boat: waiting to see what they do'));ul.append(h);
+      f.items.forEach(d=>{const li=el('li'),b=el('button','minerow');b.type='button';b.append(el('b','',d.q),el('small','',d.outcome?'They did: '+(d.outcome==='a'?d.a:d.b)+(d.note?' · "'+d.note+'"':''):left(d)?'still deciding · '+left(d)+' left':'time\'s up, no word yet'));
+        b.onclick=async()=>{closeAll();try{result(await api('/d/'+d.id))}catch(e){toast(e.message,1)}};li.append(b);ul.append(li)})}
   }catch(e){ul.textContent='';ul.append(el('li','empty',e.message))}
 };
 $('postForm').addEventListener('submit',async e=>{
@@ -416,12 +510,23 @@ addEventListener('keydown',e=>{
   if(e.key==='ArrowLeft'&&b.length===2)b[0].click();
   if(e.key==='ArrowRight'&&b.length)b[b.length-1].click();
 });
+function intro(){
+  const card=note('Real people. Real dilemmas.',null,'Show me one',()=>{S.intro=1;save();next()});
+  const ol=el('ol','steps');[['1','Read what a stranger can\'t decide.'],['2','Pick a side. See what the world said.'],['3','Come back to see what they did.']].forEach(x=>{const li=el('li');li.append(el('b','',x[0]),x[1]);ol.append(li)});
+  card.append(ol);
+}
 (async function boot(){
   hud();stats();
+  if(claim){
+    try{const d=await api('/claim',{token:claim});try{history.replaceState(null,'','/d/'+d.id)}catch(e){}S.intro=1;save();toast('This post is yours now.',1);return result(d)}
+    catch(e){toast(e.message,1)}
+  }
   if(deep){
+    S.intro=1;save();
     try{const d=await api('/d/'+deep);seen.add(d.id);if(d.voted||d.mine)return result(d);queue.push(d)}
     catch(e){toast(e.code==='gone'?'That dilemma is gone. Here are others.':e.message,1)}
   }
+  if(!S.intro)return intro();
   next();
 })();
 </script>
